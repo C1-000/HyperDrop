@@ -17,6 +17,12 @@ import cythen.hyperdrop.pods.AncImplementation
  * authoritative on conflict. See [resolveCapabilities]. Observations are cached per
  * device name so the UI reflects them even before the next query cycle.
  *
+ * On top of that, the opening sequence of the latest connection (negotiate, feature
+ * list, notification registration) yields a [FeatureSnapshot] that works as a ceiling:
+ * the official app only drives a feature the earbud reported and whose registration
+ * succeeded, so a capability whose feature is missing or refused is closed. See
+ * [FeatureGate]. The user's per-feature overrides are always applied last.
+ *
  * Adding a MOONDROP model = one entry in [DeviceModels.models]. No change needed in
  * pods/, hook/ or ui/.
  */
@@ -33,13 +39,20 @@ object DeviceRegistry {
 
     /**
      * Per-device codecs confirmed by a real codec-state GET report at runtime. The
-     * GET_SUPPORTED_FEATURES bitmask only says "codec control exists" (feature 16) and
+     * GET_SUPPORTED_FEATURES list only says "codec control exists" (feature 16) and
      * cannot tell LC3/LDAC/LHDC apart, so a successful per-codec GET response is the
      * only trustworthy evidence. Observation opens a capability, never closes one.
      */
     enum class ObservedCodec { LC3, LDAC, LHDC }
 
     private val observedCodecs = HashMap<String, Set<ObservedCodec>>()
+
+    /**
+     * Per-device result of the opening sequence of the latest connection (reported feature
+     * list + registration outcomes). Unlike [observedFeatures] it is replaced on every
+     * connection, because it describes the earbud as it answered this time.
+     */
+    private val supportedFeatures = HashMap<String, FeatureSnapshot>()
 
     /** Normalised key so the writer (session) and reader (UI) always agree. */
     private fun featureKey(deviceName: String): String = DeviceModels.normalize(deviceName)
@@ -65,10 +78,30 @@ object DeviceRegistry {
         observedFeatures[key] = current + features
     }
 
+    /**
+     * Store what the opening sequence of a connection reported. Replaces the previous
+     * snapshot of the same device; while one exists it is the gate for the capabilities it
+     * governs (see [FeatureGate]).
+     */
+    fun recordSupportedFeatures(deviceName: String, snapshot: FeatureSnapshot) {
+        supportedFeatures[featureKey(deviceName)] = snapshot
+    }
+
+    fun supportedFeaturesFor(deviceName: String): FeatureSnapshot? = supportedFeatures[featureKey(deviceName)]
+
+    /** Feature ids accumulated by GET_SUPPORTED_FEATURES outside the opening sequence. */
+    fun observedFeaturesFor(deviceName: String): Set<Int> = observedFeatures[featureKey(deviceName)].orEmpty()
+
+    /** Forget the opening-sequence result, e.g. when a later connection could not obtain one. */
+    fun clearSupportedFeatures(deviceName: String) {
+        supportedFeatures.remove(featureKey(deviceName))
+    }
+
     fun clearObservedFeatures(deviceName: String) {
         val key = featureKey(deviceName)
         observedFeatures.remove(key)
         observedCodecs.remove(key)
+        supportedFeatures.remove(key)
     }
 
     /**
@@ -102,8 +135,9 @@ object DeviceRegistry {
     }
 
     /**
-     * Capabilities for [deviceName]: factory declaration + runtime observation + the
-     * per-feature user overrides applied on top.
+     * Capabilities for [deviceName]: factory declaration + runtime observation, limited
+     * by the latest opening-sequence snapshot when there is one, + the per-feature user
+     * overrides applied on top (they always win).
      */
     fun detectDeviceCapabilities(
         deviceName: String,
@@ -112,9 +146,13 @@ object DeviceRegistry {
         spatialSoundSwitchOverride: Int = ConfigManager.CAPABILITY_OVERRIDE_AUTO,
         ancImplementationOverride: Int = ConfigManager.CAPABILITY_OVERRIDE_AUTO,
     ): DeviceCapabilities {
-        val declared = profileFor(deviceName).capabilities
+        val profile = profileFor(deviceName)
+        val declared = profile.capabilities
         val key = featureKey(deviceName)
-        val observed = observedFeatures[key].orEmpty()
+        // With an opening-sequence snapshot the feature list of that connection is the
+        // observation; without one the accumulated union of earlier GET answers is used.
+        val snapshot = supportedFeatures[key]
+        val observed = snapshot?.features?.keys ?: observedFeatures[key].orEmpty()
         val base = resolveCapabilities(declared, observed)
         val codecs = observedCodecs[key].orEmpty()
         // A confirmed codec GET report opens exactly that codec; never closes a declared one.
@@ -123,11 +161,18 @@ object DeviceRegistry {
             ldacSupported = base.ldacSupported || codecs.contains(ObservedCodec.LDAC),
             lhdcSupported = base.lhdcSupported || codecs.contains(ObservedCodec.LHDC),
         )
-        return withCodecs.copy(
-            adaptiveSupported = resolveCapability(adaptiveOverride, base.adaptiveSupported),
-            spatialAudioSupported = resolveCapability(spatialAudioOverride, base.spatialAudioSupported),
-            spatialSoundSwitchSupported = resolveCapability(spatialSoundSwitchOverride, base.spatialSoundSwitchSupported),
-            ancImplementation = resolveAncImplementation(ancImplementationOverride, base.ancImplementation),
+        // The official app only starts a plugin for a reported, successfully registered
+        // feature; mirror that as a ceiling before the user's overrides are applied.
+        val gated = if (snapshot != null) {
+            FeatureGate.apply(withCodecs, snapshot, profile.controlProfile.ancPath.feature)
+        } else {
+            withCodecs
+        }
+        return gated.copy(
+            adaptiveSupported = resolveCapability(adaptiveOverride, gated.adaptiveSupported),
+            spatialAudioSupported = resolveCapability(spatialAudioOverride, gated.spatialAudioSupported),
+            spatialSoundSwitchSupported = resolveCapability(spatialSoundSwitchOverride, gated.spatialSoundSwitchSupported),
+            ancImplementation = resolveAncImplementation(ancImplementationOverride, gated.ancImplementation),
         )
     }
 

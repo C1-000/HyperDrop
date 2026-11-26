@@ -29,7 +29,8 @@ enum class BatteryForm {
  * A capability profile is reusable and independent of both model identity and command
  * mapping: several models may share one. It is the *declared* ceiling; runtime observation
  * (GET_SUPPORTED_FEATURES) may add capabilities that were not declared, but never removes
- * a declared one (see [DeviceRegistry.resolveCapabilities]).
+ * a declared one (see [DeviceRegistry.resolveCapabilities]). The result of the opening
+ * sequence of a connection is applied afterwards as a further ceiling (see [FeatureGate]).
  *
  * ANC / gain wire maps deliberately do NOT live here — they belong to the control profile.
  */
@@ -110,7 +111,8 @@ data class CapabilityProfile(
         /**
          * Two-state semantics: a declared capability stays authoritative; an observed
          * feature opens a capability the declaration left closed. Head-tracking and the
-         * battery form have no GAIA feature bit, so observation cannot change them.
+         * battery form have no entry in the GAIA feature list, so observation cannot
+         * change them.
          */
         val OBSERVATION_RULES: List<ObservationRule> = listOf(
             ObservationRule(F_ANC_V1) { it.copy(adaptiveSupported = true) },
@@ -123,7 +125,7 @@ data class CapabilityProfile(
                 it.copy(promptToneSupported = true, promptVolumeSupported = true)
             },
             ObservationRule(F_DAC_GAIN) { it.copy(gainSupported = true) },
-            // GAIA feature 16 only signals "codec control present"; the bitmask cannot
+            // GAIA feature 16 only signals "codec control present"; the feature list cannot
             // distinguish LC3 / LDAC / LHDC. Codec capabilities are opened exclusively by
             // a successful per-codec state GET report (DeviceRegistry.recordObservedCodec),
             // so this rule deliberately opens no codec — declaring them here would show
