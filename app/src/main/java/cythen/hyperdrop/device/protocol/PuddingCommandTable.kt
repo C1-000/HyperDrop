@@ -113,6 +113,15 @@ object PuddingCommandTable : GaiaCommandTable {
     override fun ancUiToWire(uiStatus: Int): Int? = NoiseMode.fromUiStatus(uiStatus)?.wireValue
 
     override fun parse(payload: ByteArray): GaiaReport {
+        // Packets whose shape is the same for every QTIL v3 device: version acknowledgement,
+        // ERROR packets, feature list, battery id list.
+        GaiaPacket.decode(payload)?.let { packet ->
+            GaiaResponses.negotiation(packet)?.let { return it }
+            GaiaResponses.error(packet)?.let { return it }
+            GaiaResponses.supportedFeatures(packet)?.let { return it }
+            GaiaResponses.supportedBatteries(packet)?.let { return it }
+        }
+
         // SET mode echo/notification: 00 1D 41 04 <mode>
         // GET mode response observed during official-app initialisation: 00 1D 41 03 <mode>
         if (matchesAny(payload, 0x41, 0x04, 0x03)) {
@@ -187,9 +196,9 @@ object PuddingCommandTable : GaiaCommandTable {
             if (value == 0 || value == 1) return GaiaReport.DualConnection(value == 1)
         }
 
-        // The first v1 response is the GAIA API-version response (feature 0x0A).
+        // Other v1/v2 packets of vendor 0x000A: negotiation traffic only.
         if (payload.size >= 4 && payload[0] == 0x00.toByte() && payload[1] == 0x0A.toByte()) {
-            return GaiaReport.GaiaNegotiation
+            return GaiaReport.GaiaNegotiation()
         }
 
         return GaiaReport.Unknown

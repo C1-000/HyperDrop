@@ -8,9 +8,10 @@ package cythen.hyperdrop.device.protocol
  * payload into a [GaiaReport]. Framing itself is model-independent and lives in
  * [GaiaTransport].
  *
- * Newer controls (spatial audio, voice prompts, LHDC, dual-connection, feature discovery)
- * have default no-op implementations so existing tables keep compiling; a capable model
- * overrides them (see [GenericGaiaCommandTable]).
+ * Newer controls (spatial audio, voice prompts, LHDC, dual-connection) have default
+ * no-op implementations so existing tables keep compiling; a capable model overrides
+ * them (see [GenericGaiaCommandTable]). Feature discovery and notification registration
+ * are protocol-level defaults because every QTIL v3 device answers them.
  */
 interface GaiaCommandTable {
     /** SPP UUID used to open the RFCOMM socket. */
@@ -20,6 +21,23 @@ interface GaiaCommandTable {
 
     val queryGaiaVersion: ByteArray
 
+    // ---- Capability discovery (feature BASIC = 0x00, same for every QTIL v3 device) ----
+
+    /**
+     * V1_GET_SUPPORTED_FEATURES. The official client sends it right after the API-version negotiation on
+     * every connection, whatever the model, so it is not an optional control any more.
+     */
+    val querySupportedFeatures: ByteArray? get() = byteArrayOf(0x00, 0x1D, 0x00, 0x01)
+
+    /** Second/subsequent page of feature discovery (V1_GET_SUPPORTED_FEATURES_NEXT). */
+    val querySupportedFeaturesNext: ByteArray? get() = byteArrayOf(0x00, 0x1D, 0x00, 0x02)
+
+    /**
+     * V1_REGISTER_NOTIFICATION: the payload is the one-byte feature id. The official client registers every
+     * reported feature this way before it uses it (V3BasicPlugin.registerNotification).
+     */
+    fun registerNotification(featureId: Int): ByteArray = byteArrayOf(0x00, 0x1D, 0x00, 0x07, featureId.toByte())
+
     // ---- Status GET commands -----------------------------------------------------
 
     val queryNoiseMode: ByteArray
@@ -27,6 +45,13 @@ interface GaiaCommandTable {
     val queryLedState: ByteArray
     val querySupportedBatteries: ByteArray
     val queryBatteryLevels: ByteArray
+
+    /**
+     * GET_BATTERY_LEVELS for an explicit id list. Official flow: the ids come from GET_SUPPORTED_BATTERIES;
+     * the no-arg [queryBatteryLevels] keeps the per-model default for devices that do not answer it.
+     */
+    fun queryBatteryLevels(ids: IntArray): ByteArray =
+        byteArrayOf(0x00, 0x1D, 0x1A, 0x01, *ids.map { it.toByte() }.toByteArray())
 
     // ---- Control SET commands ----------------------------------------------------
 
@@ -45,9 +70,6 @@ interface GaiaCommandTable {
     /** GAIA feature that carries ANC. Default: ANC_V2. */
     val ancPath: AncPathKind get() = AncPathKind.ANC_V2
 
-    val querySupportedFeatures: ByteArray? get() = null
-    /** Second/subsequent page of feature discovery (GET_SUPPORTED_FEATURES_NEXT). */
-    val querySupportedFeaturesNext: ByteArray? get() = null
     val querySpatialAudio: ByteArray? get() = null
     val queryHeadTracking: ByteArray? get() = null
     val queryVoiceConfig: ByteArray? get() = null

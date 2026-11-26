@@ -45,9 +45,8 @@ class GenericGaiaCommandTable(
     override val ancCycle: List<Int> = (1..8).filter { ui -> ancSetMap.getOrNull(ui)?.let { it >= 0 } == true }
 
     // ---- Extended feature queries ------------------------------------------------
+    // Feature discovery (GET_SUPPORTED_FEATURES / _NEXT) is a protocol-level default of the interface.
 
-    override val querySupportedFeatures: ByteArray = byteArrayOf(0x00, 0x1D, 0x00, 0x01)
-    override val querySupportedFeaturesNext: ByteArray = byteArrayOf(0x00, 0x1D, 0x00, 0x02)
     override val querySpatialAudio: ByteArray = byteArrayOf(0x00, 0x1D, 0x24, 0x01)
     override val queryHeadTracking: ByteArray = byteArrayOf(0x00, 0x1D, 0x24, 0x03)
     override val queryVoiceConfig: ByteArray = byteArrayOf(0x00, 0x1D, 0x1C, 0x01)
@@ -117,6 +116,14 @@ class GenericGaiaCommandTable(
     // ---- Receive path ------------------------------------------------------------
 
     override fun parse(payload: ByteArray): GaiaReport {
+        // Packets whose shape is the same for every QTIL v3 device: version acknowledgement,
+        // ERROR packets, feature list, battery id list.
+        GaiaPacket.decode(payload)?.let { packet ->
+            GaiaResponses.negotiation(packet)?.let { return it }
+            GaiaResponses.error(packet)?.let { return it }
+            GaiaResponses.supportedFeatures(packet)?.let { return it }
+            GaiaResponses.supportedBatteries(packet)?.let { return it }
+        }
         if (payload.size < 4 || payload[0] != 0x00.toByte() || payload[1] != 0x1D.toByte()) {
             return GaiaReport.Unknown
         }
@@ -228,21 +235,6 @@ class GenericGaiaCommandTable(
             if (v == 0 || v == 1) return GaiaReport.DualConnection(v == 1)
         }
 
-        // Supported features: 00 1D 01 01 [hasMore][featureId, version]...
-        // Official app parses this as (featureId, version) byte pairs, NOT a bitmask.
-        // payload[4] is the has-more flag; pairs start at payload[5], featureId first.
-        if (cmd == 0x01 && (sub == 0x01 || sub == 0x02)) {
-            val hasMore = payload.getOrNull(4)?.toInt()?.and(0xFF) == 1
-            val features = mutableSetOf<Int>()
-            var i = 5
-            while (i + 1 < payload.size) {
-                features += payload[i].toInt() and 0xFF
-                i += 2 // skip the 1-byte version that follows each featureId
-            }
-            return GaiaReport.SupportedFeatures(features, hasMore)
-        }
-
-        if (payload.size >= 4 && payload[1] == 0x0A.toByte()) return GaiaReport.GaiaNegotiation
         return GaiaReport.Unknown
     }
 }
