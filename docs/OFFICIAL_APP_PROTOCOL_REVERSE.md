@@ -29,7 +29,7 @@
 
 相关字符串证据：`=====>connectDeviceBT: resolved chipType='`（L7409）、`resolveChipTypeForConnection error: uuid=`（L7456）、Flutter 方法 `_resolveChipTypeForConnection@249487043`、`ChipType`（L24670）。
 
-**机型→功能列表是服务端下发**（`getDeviceFunc`/`loadSupportedBluetoothDevices(productType=)`），本地按 UUID 匹配。
+Dart 层有 `getDeviceFunc`（返回 `deviceFuncList`，L7418-7421、L53821）和 `loadSupportedBluetoothDevices(productType=)`（L7434-7435）两个名字，只有字符串证据，返回内容没有被 `_re\api` 抓包覆盖；从日志串看 `getDeviceFunc` 参与 `matchOTAVersion` 流程（L7446-7454）。native 层的识别与能力不依赖它们：能力以耳机上报的 feature 为准，见 [OFFICIAL_APP_FULL_CHAIN.md](OFFICIAL_APP_FULL_CHAIN.md) 第 1、5 节。
 → 对 HyperDrop 的启示：**识别应基于 UUID + 能力探测，而非设备名字符串**（当前 `DeviceModels.kt` 正是按名字 alias 匹配，这是根本差异）。
 
 ## 2. 平台总览（app 实际支持的蓝牙芯片栈）
