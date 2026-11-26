@@ -55,7 +55,9 @@ import cythen.hyperdrop.pods.WearState
 import cythen.hyperdrop.pods.WearStatus
 import cythen.hyperdrop.device.DeviceProfile
 import cythen.hyperdrop.device.DeviceRegistry
+import cythen.hyperdrop.device.FeatureBroadcast
 import cythen.hyperdrop.device.SimulatedDevice
+import cythen.hyperdrop.device.featureBroadcast
 import cythen.hyperdrop.pods.VirtualDeviceSession
 import cythen.hyperdrop.ui.pages.AboutPage
 import cythen.hyperdrop.ui.pages.AdaptationStatusPage
@@ -178,6 +180,8 @@ fun MainUI(
     val spatialAudioMode = remember { mutableStateOf(prefs.getInt("spatial_audio_mode", ConfigManager.SPATIAL_AUDIO_OFF)) }
     val eqPreset = remember { mutableStateOf(-1) }
     val earphonePrefs = remember { mutableStateOf(PodImagePrefs.load(prefs)) }
+    /** Bumped whenever the Bluetooth process reported a new feature list for the earbud. */
+    val capabilityTick = remember { mutableIntStateOf(0) }
     val adaptiveCapabilityOverride = remember { mutableStateOf(appConfig.adaptiveCapabilityOverride) }
     val spatialAudioCapabilityOverride = remember { mutableStateOf(appConfig.spatialAudioCapabilityOverride) }
     val spatialSoundSwitchCapabilityOverride = remember { mutableStateOf(appConfig.spatialSoundSwitchCapabilityOverride) }
@@ -251,6 +255,8 @@ fun MainUI(
     val displayAnc = ancMode.value
     val displayTransparencyVocalEnhancement = transparencyVocalEnhancement.value
     val displayTitle = mainTitle.value.takeIf { it.isNotBlank() && hookConnected.value } ?: mainTitle.value
+    // Reading the tick makes this scope follow every feature list the session reported.
+    val capabilityRevision = capabilityTick.intValue
     val displayCapabilities = DeviceRegistry.detectDeviceCapabilities(
         deviceName = displayTitle,
         adaptiveOverride = adaptiveCapabilityOverride.value,
@@ -259,7 +265,7 @@ fun MainUI(
         ancImplementationOverride = ancImplementationCapabilityOverride.value,
     )
 
-    LaunchedEffect(displayTitle, displayCapabilities) {
+    LaunchedEffect(displayTitle, displayCapabilities, capabilityRevision) {
         Log.i(
             "HyperDrop",
             "capability check: deviceName='$displayTitle', adaptive=${displayCapabilities.adaptiveSupported}, spatial=${displayCapabilities.spatialAudioSupported}, spatialSoundSwitch=${displayCapabilities.spatialSoundSwitchSupported}"
@@ -433,6 +439,16 @@ fun MainUI(
 
                     OppoPodsAction.ACTION_PODS_CONNECTION_STATE_CHANGED -> {
                         hookConnectionState = p1.getStringExtra("state") ?: hookConnectionState
+                        // This process keeps its own copy of what the earbud reported; the
+                        // Bluetooth process sends it along with every connection state.
+                        p1.getStringExtra("device_name")?.takeIf { it.isNotBlank() }?.let { name ->
+                            when (val reported = p1.featureBroadcast()) {
+                                is FeatureBroadcast.Complete -> DeviceRegistry.recordSupportedFeatures(name, reported.snapshot)
+                                is FeatureBroadcast.Observed -> DeviceRegistry.recordObservedFeatures(name, reported.features)
+                                null -> Unit
+                            }
+                        }
+                        capabilityTick.intValue++
                         if (hookConnectionState == "disconnected") {
                             connectedDeviceAddress = ""
                             mainTitle.value = ""
