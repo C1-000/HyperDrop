@@ -18,6 +18,7 @@ import cythen.hyperdrop.hook.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -186,6 +187,10 @@ class DeviceSession {
     private var connectionJob: kotlinx.coroutines.Job? = null
     private var reconnectJob: kotlinx.coroutines.Job? = null
     private var readerJob: kotlinx.coroutines.Job? = null
+    // Coalesce the many ACTION_REFRESH_STATUS sources so one event walks the query
+    // sequence only once (see StatusQueryDebounce). Cleared when the job completes.
+    private var statusQueryJob: kotlinx.coroutines.Job? = null
+    private var lastStatusQueryAtMs: Long = -1L
     private val reconnectAttempts = AtomicInteger(0)
     private var reconnectPending = false
     private val decoder = GaiaTransport.StreamDecoder()
@@ -1764,8 +1769,20 @@ class DeviceSession {
             Log.d(TAG, "status query skipped: opening sequence still running")
             return
         }
-        CoroutineScope(Dispatchers.IO).launch {
-            sendStatusQueryPackets(immediateReconnect)
+        val now = SystemClock.elapsedRealtime()
+        val inFlight = statusQueryJob?.isActive == true
+        if (!StatusQueryDebounce.shouldStart(now, lastStatusQueryAtMs, inFlight)) {
+            Log.d(TAG) { "status query coalesced: inFlight=$inFlight sinceLastMs=${if (lastStatusQueryAtMs < 0) -1 else now - lastStatusQueryAtMs}" }
+            return
+        }
+        lastStatusQueryAtMs = now
+        statusQueryJob = CoroutineScope(Dispatchers.IO).launch {
+            try {
+                sendStatusQueryPackets(immediateReconnect)
+            } finally {
+                // Only clear if no newer query replaced this one while it was running.
+                if (statusQueryJob === coroutineContext[Job]) statusQueryJob = null
+            }
         }
     }
 

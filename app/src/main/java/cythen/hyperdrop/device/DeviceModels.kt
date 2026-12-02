@@ -301,10 +301,11 @@ object DeviceModels {
     )
 
     /**
-     * MOONDROP Robin (知更鸟) — real-device protocol from HyperEars. Three ANC states (off /
-     * noise-cancellation / transparency) over the AudioCuration path, left + right battery
-     * only (no case), no codec/LED/gain/spatial. A single noise-cancellation strength is
-     * exposed so the ANC card renders its three mode buttons without a strength picker.
+     * MOONDROP Robin (知更鸟) — real-device protocol from HyperEars, cross-checked against the
+     * official app. Three ANC states (off / noise-cancellation / transparency) over the
+     * AudioCuration path, left + right battery only (no case), plus gain, LDAC/LC3 codecs and
+     * dual connection. A single noise-cancellation strength is exposed so the ANC card renders
+     * its three mode buttons without a strength picker.
      */
     val robinCaps = CapabilityProfile(
         key = "robin",
@@ -312,6 +313,10 @@ object DeviceModels {
         // false so the MiLink cycle is [ANC, transparency, off] with no mode 4.
         adaptiveSupported = false,
         ancModes = listOf(AncModeOption(NoiseControlMode.NOISE_CANCELLATION, R.string.noise_cancellation_title)),
+        gainSupported = true,
+        lc3Supported = true,
+        ldacSupported = true,
+        dualConnectionSupported = true,
         batteryForm = BatteryForm.TWS_TWO_WAY,
     )
 
@@ -366,7 +371,17 @@ object DeviceModels {
         inferred("moondrop_the_garden", "MOONDROP The Garden", listOf("garden"), "moondrop_the_garden"),
         // MoonEar real-device verified: open-fit, hardware has NO ANC (use pairs with no modes).
         inferred("moondrop_u_c_t_s", "Moondrop U.C.T.S.", listOf("Moondrop U.C.T.S."), "moondrop_u_c_t_s", pairs = emptyList(), verified = true),
-        inferred("moondrop_ultrasonic", "MOONDROP Ultrasonic", listOf("ultrasonic"), "moondrop_ultrasonic"),
+        // Real-device verified (2026-12-03 log, v1.2.2fix1): reported AUDIO_CURATION(0x08),
+        // DAC_GAIN(0x0F), CODEC_TYPE(0x10), BATTERY(0x0D), ONEBRINGTWO(0x14). Battery answers
+        // only two cells [1,2] (no case). LDAC and LC3 are both supported — user-confirmed on the
+        // real unit; the log's LDAC OFF is just its state at capture time, not absence of the codec.
+        // Both are declared explicitly because verified models ignore runtime codec observation.
+        // Keep ANC at the conservative three-state set, no case column, no LHDC (never answered).
+        inferred(
+            "moondrop_ultrasonic", "MOONDROP Ultrasonic", listOf("ultrasonic"), "moondrop_ultrasonic",
+            gain = gainIdentity, lc3 = true, ldac = true, dualConnection = true,
+            batteryForm = BatteryForm.TWS_TWO_WAY, verified = true,
+        ),
         inferred("voyager", "MOONDROP VOYAGER", listOf("voyager"), "moondrop_voyager", batteryForm = BatteryForm.SINGLE_DEVICE),
         inferred("moondrop_x_yasuno_kiyono", "MOONDROP x YASUNO KIYONO", listOf("yasunokiyono", "yasuno", "kiyono"), "moondrop_x_yasuno_kiyono"),
         inferred("nicole_reeyn", "Nicole Reeyn", listOf("nicolereeyn", "nicole", "reeyn"), "nicole_reeyn", batteryForm = BatteryForm.SINGLE_DEVICE),

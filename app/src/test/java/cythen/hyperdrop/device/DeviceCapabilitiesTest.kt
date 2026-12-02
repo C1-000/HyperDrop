@@ -92,14 +92,14 @@ class DeviceCapabilitiesTest {
         assertEquals("fallback", DeviceModels.match("MOONDROP something new")?.id)
         // Non-MOONDROP name is not a supported device.
         assertNull(DeviceModels.match("Some random headphones"))
-        // 16 verified = 6 MoonEar + MIRAGE + 7 Pill family + ZZZ-ANGELS-OWS + Robin.
-        // Space Travel 2 Ultra stays inferred: no published control commands.
-        assertEquals(16, DeviceModels.models.count { it.verified })
+        // 17 verified = 6 MoonEar + MIRAGE + 7 Pill family + ZZZ-ANGELS-OWS + Robin
+        // + Ultrasonic (real-device log 2026-12-03). Space Travel 2 Ultra stays inferred.
+        assertEquals(17, DeviceModels.models.count { it.verified })
         listOf("golden_ages", "golden_ages_2", "space_travel_2",
             "moondrop_u_c_t_s", "me_163_komet_moca", "pudding", "mirage",
             "pills", "laplace_oba", "pandaer_open_air_pill",
             "pill_gotoh_hitori", "pill_ijichi_nijika", "pill_kita_ikuyo",
-            "pill_yamada_ryo", "zzz_angels_ows", "robins").forEach { id ->
+            "pill_yamada_ryo", "zzz_angels_ows", "robins", "moondrop_ultrasonic").forEach { id ->
             assertTrue("$id must be verified", DeviceRegistry.profileById(id).verified)
         }
     }
@@ -139,9 +139,21 @@ class DeviceCapabilitiesTest {
         // shows only basic ANC with no 抗风噪 level.
         assertEquals(1, st2.ancModes.size)
         assertEquals(NoiseControlMode.NOISE_CANCELLATION, st2.ancModes[0].mode)
+        // Ultrasonic: real-device verified 2026-12-03 (v1.2.2fix1). Two battery cells
+        // [1,2] only (no case), AUDIO_CURATION ANC, LDAC + LC3 (user-confirmed), LHDC absent.
+        val ultrasonicProfile = DeviceRegistry.profileFor("MOONDROP Ultrasonic")
+        assertTrue(ultrasonicProfile.verified)
         val ultrasonic = DeviceRegistry.detectDeviceCapabilities("MOONDROP Ultrasonic")
         assertEquals(1, ultrasonic.ancModes.size)
         assertEquals(NoiseControlMode.NOISE_CANCELLATION, ultrasonic.ancModes[0].mode)
+        assertEquals(BatteryForm.TWS_TWO_WAY, ultrasonic.batteryForm)
+        assertTrue(ultrasonic.gainSupported)
+        assertTrue(ultrasonic.lc3Supported)
+        assertTrue(ultrasonic.ldacSupported)
+        assertFalse(ultrasonic.lhdcSupported)
+        assertTrue(ultrasonic.dualConnectionSupported)
+        assertFalse(ultrasonic.spatialAudioSupported)
+        assertFalse(ultrasonic.ledSupported)
         // U.C.T.S: open-fit, hardware has NO ANC.
         val ucts = DeviceRegistry.detectDeviceCapabilities("Moondrop U.C.T.S.")
         assertTrue(ucts.ancModes.isEmpty())
@@ -195,9 +207,9 @@ class DeviceCapabilitiesTest {
     }
 
     @Test
-    fun `model catalogue has 45 unique image keys with sixteen verified`() {
+    fun `model catalogue has 45 unique image keys with seventeen verified`() {
         assertEquals(45, DeviceModels.models.size)
-        assertEquals(16, DeviceModels.models.count { it.verified })
+        assertEquals(17, DeviceModels.models.count { it.verified })
         val keys = DeviceModels.models.map { it.imageKey }
         assertEquals("imageKey must be unique", keys.size, keys.toSet().size)
         // Every imageKey except the deliberate fallback resolves to a bundled set.
@@ -570,8 +582,16 @@ class DeviceCapabilitiesTest {
         assertTrue(model.controlProfile === ControlProfile.ROBIN)
         val caps = model.capabilities
         assertEquals(BatteryForm.TWS_TWO_WAY, caps.batteryForm)
+        // Three ANC states come from the top buttons + ROBIN's set/get wire maps below;
+        // ancModes lists only NC flavours for the strength picker (a single one here).
         assertEquals(1, caps.ancModes.size)
-        assertFalse(caps.gainSupported)
+        // Cross-checked against the official app: gain, LDAC, LC3 and dual connection are
+        // real Robin capabilities and must be declared, not left to runtime observation.
+        assertTrue(caps.gainSupported)
+        assertTrue(caps.ldacSupported)
+        assertTrue(caps.lc3Supported)
+        assertTrue(caps.dualConnectionSupported)
+        assertFalse(caps.lhdcSupported)
         assertFalse(caps.spatialAudioSupported)
         // Alias rules from HyperEars: full name, moondrop+robin, and 水月雨+知更鸟.
         assertEquals("robins", DeviceModels.match("ROBIN'S EARPHONES")?.id)

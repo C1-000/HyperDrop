@@ -120,7 +120,9 @@ object DeviceRegistry {
      *    answers those GETs as well.
      * 2. A verified profile's codec set was confirmed on a real unit and is final. Only
      *    inferred and unknown models learn codecs from observation, because firmware may
-     *    also answer ON for a codec the hardware lacks.
+     *    also answer ON for a codec the hardware lacks (e.g. LHDC-only PUDDING still answers
+     *    the LC3/LDAC GETs). Verified models must declare codecs explicitly in their archive
+     *    instead — a runtime ON cannot safely override that real-unit decision.
      *
      * Observations accumulate for the session; they never close a declared codec.
      */

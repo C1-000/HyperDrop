@@ -129,8 +129,9 @@ data class CapabilityProfile(
             // distinguish LC3 / LDAC / LHDC. Codec capabilities are opened exclusively by
             // a per-codec state report that said ON (DeviceRegistry.recordObservedCodec),
             // and only for models that are not verified: a codec GET answers 0 for a codec
-            // the hardware lacks too. Declaring codecs here would show switches on devices
-            // that do not actually support them.
+            // the hardware lacks too. Verified models such as Robin declare their codecs
+            // explicitly in the archive instead, so no switch is shown on a device that
+            // does not actually have it.
             ObservationRule(F_CODEC_TYPE) { it },
             ObservationRule(F_LED) { it.copy(ledSupported = true) },
             ObservationRule(F_ONEBRINGTWO) { it.copy(dualConnectionSupported = true) },
