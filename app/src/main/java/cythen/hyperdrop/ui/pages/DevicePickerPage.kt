@@ -62,9 +62,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Close
+import cythen.hyperdrop.ui.components.SymbolIcons
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -159,7 +157,7 @@ fun DevicePickerPage(
                     )
                     IconButton(onClick = { showMacDialog.value = true }) {
                         Icon(
-                            imageVector = MiuixIcons.Add,
+                            imageVector = SymbolIcons.Add,
                             contentDescription = stringResource(R.string.input_mac_manually),
                         )
                     }
@@ -352,7 +350,7 @@ private fun DeviceRow(
                 ) {
                     Icon(
                         modifier = Modifier.size(18.dp),
-                        imageVector = MiuixIcons.Close,
+                        imageVector = SymbolIcons.Close,
                         contentDescription = null,
                     )
                 }

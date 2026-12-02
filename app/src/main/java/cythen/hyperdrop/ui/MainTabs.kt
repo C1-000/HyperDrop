@@ -52,13 +52,7 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
-import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Edit
-import top.yukonga.miuix.kmp.icon.extended.Months
-import top.yukonga.miuix.kmp.icon.extended.Refresh
+import cythen.hyperdrop.ui.components.SymbolIcons
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 @Composable
@@ -66,10 +60,7 @@ internal fun MainTabsScaffold(
     tabs: List<MainTab>,
     selectedTab: MainTab,
     onTabSelected: (MainTab) -> Unit,
-    floatingBottomBar: Boolean,
-    backdrop: LayerBackdrop?,
     backgroundColor: Color,
-    overlayBottomBar: Boolean,
     pageBottomContentPadding: Dp,
     xposedService: XposedService?,
     bluetoothServiceResponsive: Boolean,
@@ -195,27 +186,21 @@ internal fun MainTabsScaffold(
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             bottomBar = {
-                if (!floatingBottomBar) {
-                    MainBottomNavigation(
-                        tabs = tabs,
-                        selectedTab = tabs.getOrElse(mainPagerState.selectedPage) { selectedTab },
-                        floating = false,
-                        backdrop = null,
-                        onTabClick = {
-                            mainPagerState.animateToPage(it.ordinal)
-                            onTabSelected(it)
-                        },
-                    )
-                }
+                MainBottomNavigation(
+                    tabs = tabs,
+                    selectedTab = tabs.getOrElse(mainPagerState.selectedPage) { selectedTab },
+                    onTabClick = {
+                        mainPagerState.animateToPage(it.ordinal)
+                        onTabSelected(it)
+                    },
+                )
             }
         ) { padding ->
-        val contentPadding = if (overlayBottomBar) PaddingValues(0.dp) else PaddingValues(bottom = padding.calculateBottomPadding())
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(backgroundColor)
-                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                .padding(contentPadding),
+                .padding(padding),
         ) {
             HorizontalPager(
                 state = pagerState,
@@ -349,21 +334,6 @@ internal fun MainTabsScaffold(
                 showPodImageDialog = false
             },
         )
-
-        }
-
-        if (floatingBottomBar && backdrop != null) {
-            MainBottomNavigation(
-                tabs = tabs,
-                selectedTab = tabs.getOrElse(mainPagerState.selectedPage) { selectedTab },
-                floating = true,
-                backdrop = backdrop,
-                onTabClick = {
-                    mainPagerState.animateToPage(it.ordinal)
-                    onTabSelected(it)
-                },
-                modifier = Modifier.align(Alignment.BottomCenter).zIndex(3f),
-            )
         }
     }
 }
@@ -390,14 +360,14 @@ private fun ModuleTabPage(
                 scrollBehavior = scrollBehavior,
                 actions = {
                     IconButton(onClick = onOpenRfcommDebug) {
-                        Icon(imageVector = MiuixIcons.Months, contentDescription = "RFCOMM debug")
+                        Icon(imageVector = SymbolIcons.Months, contentDescription = "RFCOMM debug")
                     }
                     IconButton(
                         onClick = {
                             if (!restartingScopes) onShowRestartScopeDialog()
                         }
                     ) {
-                        Icon(imageVector = MiuixIcons.Refresh, contentDescription = "Restart scope")
+                        Icon(imageVector = SymbolIcons.Refresh, contentDescription = "Restart scope")
                     }
                 },
             )
@@ -487,7 +457,7 @@ private fun EarphonesTabShell(
                     navigationIcon = {
                         if (showEarphoneDetail) {
                             IconButton(onClick = onBackToDevicePicker) {
-                                Icon(imageVector = MiuixIcons.Back, contentDescription = "Back")
+                                Icon(imageVector = SymbolIcons.Back, contentDescription = "Back")
                             }
                         }
                     },
@@ -641,7 +611,7 @@ private fun LandscapeDetailActions(
             .zIndex(1f),
         onClick = onBackToDevicePicker,
     ) {
-        Icon(imageVector = MiuixIcons.Back, contentDescription = "Back")
+        Icon(imageVector = SymbolIcons.Back, contentDescription = "Back")
     }
     Box(Modifier.fillMaxSize()) {
         IconButton(
@@ -652,7 +622,7 @@ private fun LandscapeDetailActions(
             onClick = onRefreshStatus,
         ) {
             Icon(
-                imageVector = MiuixIcons.Refresh,
+                imageVector = SymbolIcons.Refresh,
                 contentDescription = stringResource(R.string.refresh_status),
             )
         }
@@ -664,7 +634,7 @@ private fun LandscapeDetailActions(
             onClick = onOpenPodImageConfig,
         ) {
             Icon(
-                imageVector = MiuixIcons.Edit,
+                imageVector = SymbolIcons.Edit,
                 contentDescription = stringResource(R.string.custom_pod_images),
             )
         }
@@ -678,13 +648,13 @@ private fun EarphoneDetailActions(
 ) {
     IconButton(onClick = onRefreshStatus) {
         Icon(
-            imageVector = MiuixIcons.Refresh,
+            imageVector = SymbolIcons.Refresh,
             contentDescription = stringResource(R.string.refresh_status),
         )
     }
     IconButton(onClick = onOpenPodImageConfig) {
         Icon(
-            imageVector = MiuixIcons.Edit,
+            imageVector = SymbolIcons.Edit,
             modifier = Modifier.size(23.dp),
             contentDescription = stringResource(R.string.custom_pod_images),
         )

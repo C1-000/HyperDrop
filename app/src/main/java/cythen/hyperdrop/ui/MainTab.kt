@@ -5,13 +5,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import cythen.hyperdrop.R
 import cythen.hyperdrop.ui.components.AppIcons
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Settings
+import cythen.hyperdrop.ui.components.SymbolIcons
 
 internal enum class MainTab(val icon: ImageVector) {
     Module(AppIcons.Home),
     Earphones(AppIcons.Headphones),
-    Settings(MiuixIcons.Settings),
+    Settings(SymbolIcons.Settings),
 }
 
 @Composable

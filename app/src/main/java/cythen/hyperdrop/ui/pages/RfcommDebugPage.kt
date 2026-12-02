@@ -4,7 +4,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,7 +55,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -122,6 +124,18 @@ fun RfcommDebugPage(
     var paused by remember { mutableStateOf(false) }
     var directionFilter by remember { mutableStateOf(Direction.ALL) }
     var hexInput by remember { mutableStateOf("") }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val ok = context.writeExport(uri, buildExportText(logs + heldWhilePaused))
+        Toast.makeText(
+            context,
+            if (ok) "已导出到所选位置" else "导出失败",
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
 
     fun appendEntries(entries: List<RfcommDebugLogEntry>) {
         if (paused) {
@@ -228,7 +242,7 @@ fun RfcommDebugPage(
             TextButton(
                 text = "复制全部",
                 onClick = {
-                    clipboard.setText(AnnotatedString(buildExportText()))
+                    clipboard.setText(AnnotatedString(buildExportText(logs + heldWhilePaused)))
                     Toast.makeText(context, "已复制全部日志", Toast.LENGTH_SHORT).show()
                 },
                 modifier = Modifier.weight(1f),
@@ -236,12 +250,8 @@ fun RfcommDebugPage(
             TextButton(
                 text = "导出文件",
                 onClick = {
-                    val path = exportToFile(context)
-                    if (path != null) {
-                        Toast.makeText(context, "已导出: $path", Toast.LENGTH_LONG).show()
-                    } else {
-                        Toast.makeText(context, "导出失败", Toast.LENGTH_SHORT).show()
-                    }
+                    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                    exportLauncher.launch("hyperdrop-rfcomm-$stamp.log")
                 },
                 modifier = Modifier.weight(1f),
             )
@@ -312,24 +322,21 @@ fun RfcommDebugPage(
     }
 }
 
-/** Text shared by copy-all and file export: header + the module process's full ring buffer. */
-private fun buildExportText(): String {
-    val header = buildString {
-        appendLine("# HyperDrop RFCOMM log")
-        appendLine("# version=${BuildConfig.VERSION_NAME}")
-        appendLine("# exported=${entryTimeFormat.format(Date())}")
-        appendLine("# format: seq time level/tag source message")
+/** Text shared by copy-all and file export: header + every collected log entry in sequence order. */
+private fun buildExportText(entries: List<RfcommDebugLogEntry>): String = buildString {
+    appendLine("# HyperDrop RFCOMM log")
+    appendLine("# version=${BuildConfig.VERSION_NAME}")
+    appendLine("# exported=${entryTimeFormat.format(Date())}")
+    appendLine("# format: seq time level/tag source message")
+    entries.sortedBy { it.seq }.forEach { entry ->
+        appendLine("${entry.seq} ${entryTimeFormat.format(Date(entry.atMs))} ${entry.level}/${entry.tag} ${entry.source} ${entry.message}")
     }
-    return header + RfcommLog.exportAll()
 }
 
-private fun exportToFile(context: Context): String? = runCatching {
-    val dir = context.getExternalFilesDir("logs") ?: context.filesDir
-    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-    val file = File(dir, "hyperdrop-rfcomm-$stamp.log")
-    file.writeText(buildExportText())
-    file.absolutePath
-}.getOrNull()
+/** Write the export through a content:// URI granted by the system file picker (SAF). */
+private fun Context.writeExport(uri: Uri, text: String): Boolean = runCatching {
+    contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) } != null
+}.getOrDefault(false)
 
 @Composable
 private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {

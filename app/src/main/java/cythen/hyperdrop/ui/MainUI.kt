@@ -39,10 +39,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.navigation3.runtime.NavKey
-import androidx.navigation3.runtime.entryProvider
-import androidx.navigation3.runtime.rememberDecoratedNavEntries
-import androidx.navigation3.ui.NavDisplay
 import cythen.hyperdrop.OppoPodsApp
 import cythen.hyperdrop.R
 import cythen.hyperdrop.config.ConfigManager
@@ -77,11 +73,9 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Delete
+import cythen.hyperdrop.ui.components.SymbolIcons
+import top.yukonga.miuix.kmp.nav.core.NavKey
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
@@ -97,13 +91,11 @@ sealed interface Screen : NavKey {
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
 fun MainUI(
-    backStack: SnapshotStateList<Screen>,
+    backStack: SnapshotStateList<NavKey>,
     themeMode: MutableState<Int> = mutableStateOf(0),
     onThemeModeChange: (Int) -> Unit = {},
     accentMode: MutableState<Int> = mutableStateOf(0),
     onAccentModeChange: (Int) -> Unit = {},
-    floatingBottomBar: MutableState<Boolean> = mutableStateOf(false),
-    onFloatingBottomBarChange: (Boolean) -> Unit = {},
     appLanguage: MutableState<Int> = mutableStateOf(AppLocale.DEFAULT),
     onAppLanguageChange: (Int) -> Unit = {},
     openDetail: Boolean = false,
@@ -155,16 +147,7 @@ fun MainUI(
     var lastBluetoothServiceAliveMs by remember { mutableStateOf(0L) }
     var bluetoothServiceResponsive by remember { mutableStateOf(false) }
     val backgroundColor = appBackground()
-    val overlayBottomBar = floatingBottomBar.value
-    val pageBottomContentPadding = if (overlayBottomBar) 110.dp else 28.dp
-    val backdrop = if (floatingBottomBar.value) {
-        rememberLayerBackdrop {
-            drawRect(backgroundColor)
-            drawContent()
-        }
-    } else {
-        null
-    }
+    val pageBottomContentPadding = 28.dp
 
     val prefs = remember { context.getSharedPreferences(ConfigManager.PREFS_NAME, Context.MODE_PRIVATE) }
     val openEarphonesOnce = remember { mutableStateOf(prefs.getBoolean("open_earphones_once", false)) }
@@ -820,16 +803,24 @@ fun MainUI(
         }
     }
 
-    val entryProvider = entryProvider<Screen> {
+    NavDisplay(
+        backStack = backStack,
+        onBack = {
+            if (backStack.lastOrNull() == Screen.Main && selectedTab == MainTab.Earphones && showEarphoneDetail) {
+                backToDevicePicker()
+            } else if (backStack.size > 1) {
+                backStack.removeLast()
+            } else {
+                (context as? Activity)?.finish()
+            }
+        }
+    ) {
         entry<Screen.Main> {
             MainTabsScaffold(
                 tabs = tabs,
                 selectedTab = selectedTab,
                 onTabSelected = { selectedTab = it },
-                floatingBottomBar = floatingBottomBar.value,
-                backdrop = backdrop,
                 backgroundColor = backgroundColor,
-                overlayBottomBar = overlayBottomBar,
                 pageBottomContentPadding = pageBottomContentPadding,
                 xposedService = xposedService,
                 bluetoothServiceResponsive = bluetoothServiceResponsive,
@@ -973,7 +964,7 @@ fun MainUI(
                         scrollBehavior = aboutScrollBehavior,
                         navigationIcon = {
                             IconButton(onClick = { backStack.removeLast() }) {
-                                Icon(imageVector = MiuixIcons.Back, contentDescription = "Back")
+                                Icon(imageVector = SymbolIcons.Back, contentDescription = "Back")
                             }
                         }
                     )
@@ -1005,7 +996,7 @@ fun MainUI(
                         scrollBehavior = themeScrollBehavior,
                         navigationIcon = {
                             IconButton(onClick = { backStack.removeLast() }) {
-                                Icon(imageVector = MiuixIcons.Back, contentDescription = "Back")
+                                Icon(imageVector = SymbolIcons.Back, contentDescription = "Back")
                             }
                         }
                     )
@@ -1026,8 +1017,6 @@ fun MainUI(
                         onThemeModeChange = onThemeModeChange,
                         accentMode = accentMode,
                         onAccentModeChange = onAccentModeChange,
-                        floatingBottomBar = floatingBottomBar,
-                        onFloatingBottomBarChange = onFloatingBottomBarChange,
                     )
                 }
             }
@@ -1044,12 +1033,12 @@ fun MainUI(
                         scrollBehavior = rfcommScrollBehavior,
                         navigationIcon = {
                             IconButton(onClick = { backStack.removeLast() }) {
-                                Icon(imageVector = MiuixIcons.Back, contentDescription = "Back")
+                                Icon(imageVector = SymbolIcons.Back, contentDescription = "Back")
                             }
                         },
                         actions = {
                             IconButton(onClick = { clearRfcommLogsRequest++ }) {
-                                Icon(imageVector = MiuixIcons.Delete, contentDescription = "Clear logs")
+                                Icon(imageVector = SymbolIcons.Delete, contentDescription = "Clear logs")
                             }
                         }
                     )
@@ -1080,7 +1069,7 @@ fun MainUI(
                         scrollBehavior = debugScrollBehavior,
                         navigationIcon = {
                             IconButton(onClick = { backStack.removeLast() }) {
-                                Icon(imageVector = MiuixIcons.Back, contentDescription = "Back")
+                                Icon(imageVector = SymbolIcons.Back, contentDescription = "Back")
                             }
                         }
                     )
@@ -1119,7 +1108,7 @@ fun MainUI(
                         scrollBehavior = adaptationScrollBehavior,
                         navigationIcon = {
                             IconButton(onClick = { backStack.removeLast() }) {
-                                Icon(imageVector = MiuixIcons.Back, contentDescription = "Back")
+                                Icon(imageVector = SymbolIcons.Back, contentDescription = "Back")
                             }
                         }
                     )
@@ -1141,24 +1130,6 @@ fun MainUI(
             }
         }
     }
-
-    val entries = rememberDecoratedNavEntries(
-        backStack = backStack,
-        entryProvider = entryProvider
-    )
-
-    NavDisplay(
-        entries = entries,
-        onBack = {
-            if (backStack.lastOrNull() == Screen.Main && selectedTab == MainTab.Earphones && showEarphoneDetail) {
-                backToDevicePicker()
-            } else if (backStack.size > 1) {
-                backStack.removeLast()
-            } else {
-                (context as? Activity)?.finish()
-            }
-        }
-    )
 }
 
 @Composable

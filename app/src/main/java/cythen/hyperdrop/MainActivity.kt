@@ -39,7 +39,6 @@ class MainActivity : ComponentActivity() {
             val prefs = remember { getSharedPreferences(ConfigManager.PREFS_NAME, Context.MODE_PRIVATE) }
             val themeMode = remember { mutableStateOf(prefs.getInt("theme_mode", 0)) }
             val accentMode = remember { mutableStateOf(prefs.getInt("accent_mode", 0)) }
-            val floatingBottomBar = remember { mutableStateOf(prefs.getBoolean("floating_bottom_bar", false)) }
             val appLanguage = remember { mutableStateOf(prefs.getInt("app_language", AppLocale.DEFAULT)) }
             val systemDark = isSystemInDarkTheme()
             val darkMode = when (themeMode.value) {
@@ -69,11 +68,6 @@ class MainActivity : ComponentActivity() {
                 onAccentModeChange = {
                     accentMode.value = it
                     prefs.edit().putInt("accent_mode", it).apply()
-                },
-                floatingBottomBar = floatingBottomBar,
-                onFloatingBottomBarChange = {
-                    floatingBottomBar.value = it
-                    prefs.edit().putBoolean("floating_bottom_bar", it).apply()
                 },
                 appLanguage = appLanguage,
                 onAppLanguageChange = {

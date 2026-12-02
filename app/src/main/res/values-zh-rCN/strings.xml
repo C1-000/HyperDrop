@@ -73,8 +73,6 @@
     <string name="refresh_status">刷新状态</string>
     <string name="refresh_status_toast">正在刷新设备状态</string>
     <string name="color_monet">动态取色</string>
-    <string name="floating_bottom_bar">悬浮底栏</string>
-    <string name="floating_bottom_bar_summary">使用与 KernelSU 同款的液态玻璃悬浮底栏</string>
     <string name="language">语言</string>
     <string name="language_summary">切换应用显示语言</string>
     <string name="language_system">跟随系统</string>

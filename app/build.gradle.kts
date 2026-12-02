@@ -22,8 +22,8 @@ android {
         applicationId = "cythen.hyperdrop"
         minSdk = 35
         targetSdk = 36
-        versionCode = 35
-        versionName = "1.2.0beta2"
+        versionCode = 36
+        versionName = "1.2.1beta1"
         buildConfigField("long", "BUILD_TIMESTAMP", System.currentTimeMillis().toString())
     }
 
@@ -93,12 +93,6 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
-    // KernelSU-style liquid floating bar was synced from the uploaded reference source,
-    // which targets Compose 1.11.2 APIs (dropShadow/runtime graphics helpers).
-    implementation("androidx.compose.ui:ui:1.11.2")
-    implementation("androidx.compose.ui:ui-graphics:1.11.2")
-    implementation("androidx.compose.foundation:foundation:1.11.2")
-    implementation("androidx.compose.animation:animation-core:1.11.2")
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
     implementation(libs.androidx.activity.compose)
@@ -106,12 +100,8 @@ dependencies {
     // MIUIX
     implementation(libs.miuix)
     implementation(libs.miuix.preference)
-    implementation(libs.miuix.icons)
-    implementation(libs.miuix.blur)
-    implementation(libs.miuix.navigation3.ui)
-
-    // Navigation3
-    implementation(libs.navigation3.runtime)
+    implementation(libs.miuix.icons.symbol)
+    implementation(libs.miuix.nav)
 
     // HyperOS Focus Island API
     implementation(libs.focus.api)

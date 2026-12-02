@@ -25,8 +25,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Delete
+import cythen.hyperdrop.ui.components.SymbolIcons
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -207,7 +206,7 @@ private fun SimulatedDeviceCard(
             }
             IconButton(onClick = onRemove) {
                 Icon(
-                    imageVector = MiuixIcons.Delete,
+                    imageVector = SymbolIcons.Delete,
                     contentDescription = stringResource(R.string.debug_remove_device),
                 )
             }

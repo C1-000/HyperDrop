@@ -12,7 +12,6 @@ import androidx.compose.ui.unit.dp
 import cythen.hyperdrop.R
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 
 @Composable
 fun ThemeSettingsPage(
@@ -22,8 +21,6 @@ fun ThemeSettingsPage(
     onThemeModeChange: (Int) -> Unit = {},
     accentMode: MutableState<Int> = mutableStateOf(0),
     onAccentModeChange: (Int) -> Unit = {},
-    floatingBottomBar: MutableState<Boolean> = mutableStateOf(false),
-    onFloatingBottomBarChange: (Boolean) -> Unit = {},
 ) {
     val themeOptions = listOf(
         stringResource(R.string.theme_follow_system),
@@ -58,12 +55,6 @@ fun ThemeSettingsPage(
                     items = accentOptions,
                     selectedIndex = accentMode.value.coerceIn(accentOptions.indices),
                     onSelectedIndexChange = { onAccentModeChange(it) },
-                )
-                SwitchPreference(
-                    title = stringResource(R.string.floating_bottom_bar),
-                    summary = stringResource(R.string.floating_bottom_bar_summary),
-                    checked = floatingBottomBar.value,
-                    onCheckedChange = { onFloatingBottomBarChange(it) },
                 )
             }
         }

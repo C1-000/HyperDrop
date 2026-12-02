@@ -40,8 +40,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
+import cythen.hyperdrop.ui.components.SymbolIcons
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -170,7 +169,7 @@ private fun PodImageResourceRow(
             ) {
                 Icon(
                     modifier = Modifier.size(18.dp),
-                    imageVector = MiuixIcons.Close,
+                    imageVector = SymbolIcons.Close,
                     contentDescription = stringResource(R.string.custom_image_restore_default),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )

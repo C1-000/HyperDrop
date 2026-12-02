@@ -72,8 +72,6 @@
     <string name="refresh_status">Refresh status</string>
     <string name="refresh_status_toast">Refreshing device status</string>
     <string name="color_monet">Dynamic Color</string>
-    <string name="floating_bottom_bar">Floating Bottom Bar</string>
-    <string name="floating_bottom_bar_summary">Use the KernelSU-style liquid glass floating navigation bar</string>
     <string name="language">Language</string>
     <string name="language_summary">Switch the app display language</string>
     <string name="language_system">Follow System</string>

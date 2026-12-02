@@ -73,8 +73,6 @@
     <string name="refresh_status">重新整理狀態</string>
     <string name="refresh_status_toast">正在重新整理裝置狀態</string>
     <string name="color_monet">動態取色</string>
-    <string name="floating_bottom_bar">懸浮底欄</string>
-    <string name="floating_bottom_bar_summary">使用與 KernelSU 同款的液態玻璃懸浮底欄</string>
     <string name="language">語言</string>
     <string name="language_summary">切換應用程式顯示語言</string>
     <string name="language_system">跟隨系統</string>
