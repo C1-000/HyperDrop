@@ -22,9 +22,8 @@ android {
         applicationId = "cythen.hyperdrop"
         minSdk = 35
         targetSdk = 36
-        versionCode = 33
-        // Experimental branch: same code as 1.1.7fix7 so it can replace or be replaced by it.
-        versionName = "1.1.7fix7-exp.1"
+        versionCode = 34
+        versionName = "1.2.0beta1"
         buildConfigField("long", "BUILD_TIMESTAMP", System.currentTimeMillis().toString())
     }
 
