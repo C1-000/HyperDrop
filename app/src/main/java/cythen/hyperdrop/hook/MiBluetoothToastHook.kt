@@ -17,6 +17,7 @@ import android.graphics.Canvas
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import com.xzakota.hyper.notification.focus.FocusNotification
+import cythen.hyperdrop.utils.FocusIslandUtil
 import cythen.hyperdrop.utils.PodImageLoader
 import cythen.hyperdrop.config.ConfigManager
 import cythen.hyperdrop.utils.miuiStrongToast.data.BatteryParams
@@ -293,11 +294,19 @@ object MiBluetoothToastHook : HookContext() {
                     "cythen.hyperdrop.action.sendstrongtoast" -> {
                         val batteryParams = p1.getParcelableExtra("batteryParams", BatteryParams::class.java)
                             ?: return
-                        // The island rides the persistent card itself (fix7): its
-                        // bigIslandArea pops on the card post and retreats after
-                        // islandTimeout. No separate 10086 carrier: a second carrier
-                        // floated a duplicate island on top of the card's own one.
-                        Log.d("HyperDrop-Island", "Focus request handled by persistent card island")
+                        // AOD + the persistent card stay on 10003, but the island is a
+                        // short-lived 10086 carrier again. On this ROM the card's
+                        // dismissIsland=true suppresses its own island float entirely,
+                        // while the card's param_island still prevents HyperOS from
+                        // adding a default permanent summary capsule. FocusIslandUtil
+                        // auto-cancels 10086 after 4s so the island is temporary and
+                        // AOD keeps riding the card.
+                        FocusIslandUtil.showBatteryIsland(
+                            receiverCtx,
+                            prefs,
+                            batteryParams,
+                            p1.getStringExtra("address").orEmpty(),
+                        )
                     }
                     "com.android.bluetooth.headset.notification.cancle" -> {
                         val device = p1.getParcelableExtra(
