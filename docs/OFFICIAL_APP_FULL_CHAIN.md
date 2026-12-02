@@ -1,8 +1,8 @@
 # 官方 Moondrop Link app 与耳机通信全链路逆向报告
 
 > 回答的问题：官方 app 从**发现设备 → 选择传输 → 建立连接 → 协商 GAIA 版本 → 查询能力 → 激活功能 → 下发控制**，每一步在代码和字节上到底做了什么；HyperDrop 与之差在哪里。
-> 分析对象：`moondrop link.apk`（111,071,316 B，SHA256 `04756B49ACFEA523758D86101C96C1824B7B209AE3A8836C07837088E795D2D5`），包名 `com.moondroplab.moondrop.moondrop_app`，Flutter（Dart AOT）+ 原生（Qualcomm GAIA client 与各芯片私有 SDK）。
-> 配套文档：[OFFICIAL_APP_PROTOCOL_REVERSE.md](OFFICIAL_APP_PROTOCOL_REVERSE.md)（平台总览）、[CONTROL_PROTOCOL_BY_MODEL.md](CONTROL_PROTOCOL_BY_MODEL.md)（各机型控制协议）、[PROTOCOL_ANALYSIS_AUDIT.md](PROTOCOL_ANALYSIS_AUDIT.md)（HyperDrop 协议审计）。本文只写通信链路，不重复平台总览。
+> 分析对象：`moondrop link.apk`（110,710,316 B，SHA256 `04756B49ACFEA523758D86101C96C1824B7B209AE3A8836C07837088E795D2D5`，v2.25.0c），包名 `com.moondroplab.moondrop.moondrop_app`，Flutter（Dart AOT，未混淆，已用 blutter 反编译，见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3）+ 原生（Qualcomm GAIA client 与各芯片私有 SDK）。
+> 配套文档：[OFFICIAL_APP_PROTOCOL_REVERSE.md](OFFICIAL_APP_PROTOCOL_REVERSE.md)（平台总览）、[CONTROL_PROTOCOL_BY_MODEL.md](CONTROL_PROTOCOL_BY_MODEL.md)（各机型控制协议）、[PROTOCOL_ANALYSIS_AUDIT.md](PROTOCOL_ANALYSIS_AUDIT.md)（HyperDrop 协议审计）、[RE_REPORT.md](../../docs/RE_REPORT.md)（含 Dart 反编译结果）、[README.md](../../docs/README.md)（文档索引）。本文只写通信链路，不重复平台总览。
 
 路径约定（均相对工作区根目录）：
 
@@ -10,7 +10,8 @@
 |---|---|
 | `[QTI]` | `pudding\_work\ml_smali\com\qualcomm\qti\gaiaclient\` |
 | `[APP]` | `pudding\_work\ml_smali\com\moondroplab\moondrop\moondrop_app\` |
-| `[STR]` | `_re\libapp.strings.txt`（Dart AOT 字符串，只有名字，没有控制流） |
+| `[STR]` | `_re\libapp.strings.txt`（Dart AOT 字符串） |
+| `[DART]` | `_dart_re\out\asm\moondrop_app\`（blutter 反编译的 Dart 带注解汇编，可读控制流） |
 | `[LOG-M]` | `_logs2\modules_2026-11-15T15_52_31.720557.log` |
 | `[LOG-V]` | `_logs2\verbose_2026-11-14T20_55_01.254776.log` |
 
@@ -46,7 +47,8 @@ QTILV3Vendor.onFeaturesDiscovered：按上报的 feature 建插件，逐个发 0
 | 【一级】 | 反编译 smali 直接读出：方法、行号、常量、调用指令 |
 | 【代理读】 | 由并行子代理逐行读出，关键锚点（方法入口、关键常量）已由主代理复查 |
 | 【日志】 | `_logs2` 里 HyperDrop 模块在 `com.android.bluetooth` 进程内收到的 GAIA payload（只有设备→手机方向） |
-| 【Dart 字符串】 | 只在 `_re\libapp.strings.txt` 里出现名字，Dart 为 AOT，控制流不可读 |
+| 【Dart 字符串】 | 只在 `_re\libapp.strings.txt` 里出现名字；控制流见【Dart 汇编】 |
+| 【Dart 汇编】 | blutter 反编译的 Dart 带注解汇编（`_dart_re\out\asm\moondrop_app\`），方法名/源码路径可读；见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3 |
 | 【推断】 | 由上述证据外推，未逐字节验证 |
 
 日志的边界：`_logs2` 里没有任何官方 app 自己的 GAIA 流量，也没有 HCI/btsnoop 抓包。可用的字节样本全部来自 HyperDrop 模块与 MOONDROP Pudding（`3B:75:4A:DB:15:40`）的会话，且只有接收方向。
@@ -91,7 +93,8 @@ QTILV3Vendor.onFeaturesDiscovered：按上报的 feature 建插件，逐个发 0
 ### 1.3 Dart 侧决定的东西
 
 - `transportType` 与 `chipType` 都由 Dart 传入或解析（【Dart 字符串】`[STR]` L7409 `connectDeviceBT: resolved chipType=`、L7456 `resolveChipTypeForConnection error: uuid=`）。`chipType` 在 native 里只做两件事：配置 BLE GAIA 的封装头（§3.3）和选择 OTA handler。
-- Dart 里有 `getDeviceFunc`（`[STR]` L7418-7421：`getDeviceFunc requesting:` / `response status:`，返回 `deviceFuncList`，L4047、L53820-53821、L56011、L64683），从日志串看是一次 HTTP 请求，并被 `matchOTAVersion` 使用（L7446-7454）。它的返回结构没有被 `_re\api\*.json` 的 9 个抓包文件覆盖，所以它返回什么、是否用来门控功能界面，都无法证实。已抓到的云端接口（`products_all.json` 等）不含功能清单。
+- 【Native + Dart 汇编】`transportType` 来自**本地 Android 蓝牙设备类型**：`BluetoothDevice.getType()`（`PairedDevicesFetcher.smali:345`，1=CLASSIC/2=LOW_ENERGY/3=DUAL；已连接设备按 GATT profile 22 判 LOW_ENERGY）→ native `FoundDevice.getBluetoothType().name()` 写入 `map["transportType"]`（`BluetoothConnectionHandler.smali:5514-5528`）→ Dart `scanResultTransportType(map)`（`utils/home_device_utils.dart` 0x51635c）→ `BluetoothTransportType.normalize`（`common/BluetoothTransportType.dart` 0x4d1ae8，`null`→`null`，`"LOW_ENERGY"`→LOW_ENERGY，其余→CLASSIC）→ 随 `connectDeviceBT` 交给 native。**不是服务端机型元数据**（`products_all.json` 无此字段）。这解释了 §2 的默认 CLASSIC 行为。详见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3.2。
+- Dart 里有 `getDeviceFunc`（`[STR]` L7418-7421）。【Dart 汇编】它来自 `HttpUtils.getDeviceFunc`（`[DART]net/http_utils.dart` 0x4d3a08）：`GET https://cdn-service.moondroplab.tech/api/v1/ota-config-app-resources/all`，query `version,appVersion`，结果缓存为 `cachedDeviceFunc_<…>_`。这就是"机型→功能/资源路由"的服务端来源；`products_all.json` 等已抓接口不含功能清单。**响应体已按 110 款抓取**（`_re_verify/model_routes.json`/`.tsv`）：返回的是 UI/资源路由清单（如 `/jieli/adaptiveancV2`、`/bluetrum/anc`），仅 4/110 有 anc 路由；它**不是 ANC 命令表**，ANC 命令路径由运行时 `GET_SUPPORTED_FEATURES` 的 feature 决定。详见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3.3。
 
 ## 2. 传输选择
 
@@ -100,7 +103,7 @@ QTILV3Vendor.onFeaturesDiscovered：按上报的 feature 建插件，逐个发 0
 1. `transportType` 为 null 时依次查 `pairedDeviceMap[address]["transportType"]`、`connectedDeviceMap[address]["transportType"]`，都没有则取空串。
 2. 转大写后 `equals("LOW_ENERGY")` 为真 → `BluetoothType.LOW_ENERGY`，否则一律 `CLASSIC`。
 
-也就是说没有显式声明时走经典蓝牙。`connectDeviceBT` 的三个参数是 name、address、transportType（L1740 / L1756 / L1772）。`transportType` 的取值逻辑在 Dart 里，无法读取；云端 `products_all.json` 没有这个字段。
+也就是说没有显式声明时走经典蓝牙。`connectDeviceBT` 的三个参数是 name、address、transportType（L1740 / L1756 / L1772）。【Native + Dart 汇编】`transportType` 的源头是**本地系统蓝牙设备类型**（`BluetoothDevice.getType()` → native `map["transportType"]`），Dart `scanResultTransportType`/`BluetoothTransportType.normalize` 只是读取归一化后随 `connectDeviceBT` 回传；云端 `products_all.json` 没有这个字段。详见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3.2。
 
 ## 3. 连接
 
@@ -308,7 +311,7 @@ Dart 调的是语义化方法名，不带任何命令字节。以 ANC_V2 为例�
 3. `[QTI]...\plugins\v3\V3AncV2Plugin.smali` `setCurrentMode`（L1447-1454）→ `sendPacket(0x4, [mode])`。
 4. `core\Plugin.smali` 取 `packet.getBytes()`（L905）→ `GaiaSender.sendData`（L929）→ `GaiaSenderWrapper`（L731-797）→ 传输层 → `BluetoothGatt.writeCharacteristic`（`GattHandler.smali` L1546）。
 
-命令字节全部在 native 的高通协议栈里拼出来。Dart 层（`[STR]` L65046 `setAncV2Mode`、L65036 `setANCMode`、L43756 `_setEq`、L52029 `bleSourceSetPresetEq` 等）只有方法名和语义参数（模式序号、预设序号、增益 dB）。
+命令字节全部在 native 的高通协议栈里拼出来。Dart 层（`[STR]` L65046 `setAncV2Mode`、L65036 `setANCMode`、L43756 `_setEq`、L52029 `bleSourceSetPresetEq` 等）只有方法名和语义参数（模式序号、预设序号、增益 dB）。【Dart 汇编】`setAncV2Mode` 的 wire 序号来自 UI 序号恒等映射：`DeviceV3.dart`（0x7d2764 `_handleSetANCIndexEventV2`→`toStandardAncIndexV2` 0x7d29b8）→ `Mock.standardAncIndexMapV2`=`[0,1,2,3,4,5]`（`common/Mock.dart` 0x7d11ec）；模式语义放在 i18n 标签里（`anc_effect1`=基础降噪/2=抗风噪/3=自适应降噪/4=LIVE 降噪）。也就是说 §7.2 native 看到的 `mode` 直接就是 UI 序号，没有机型查表，也没有语义重命名。详见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3.1。
 
 ### 7.3 超时
 
@@ -386,9 +389,9 @@ BLE 没有额外帧头（`GaiaFormatter$LeGatt` 直接透传 payload）。Airoha
 | 超时 | 默认 10000 ms，注册 2000 ms | 没有逐命令超时 |
 | 重连 | 单次请求内最多重试 2 次、间隔 400 ms；断线后由 `ReconnectionDelegate` 重连，常规档 500 ms | 固定 120 s |
 
-### 9.3 实验分支的做法
+### 9.3 复刻实现（原实验分支，已并入 main）
 
-分支 `experiment/official-replica-chain` 在 RFCOMM 传输上把连上之后的流程改成官方顺序。握手是一个纯 Kotlin 状态机（`pods/gaia/GaiaHandshake.kt`，时间由外部注入），由 `DeviceSession` 在连接协程里驱动：
+`experiment/official-replica-chain` 分支的实现已并入 main（合并提交 `3c34494`）。它在 RFCOMM 传输上把连上之后的流程改成官方顺序。握手是一个纯 Kotlin 状态机（`pods/gaia/GaiaHandshake.kt`，时间由外部注入），由 `DeviceSession` 在连接协程里驱动：
 
 1. socket 连上后先启动读线程，随即向界面发 `connected` 与 `ACTION_PODS_CONNECTED`，握手在后台进行，可随时取消。
 2. 协商：发 `00 0A 03 00`（v1 帧），最多等 10000 ms。`status != 0` 或 `gaiaVersion != 3` 都算失败。
@@ -414,10 +417,9 @@ BLE 没有额外帧头（`GaiaFormatter$LeGatt` 直接透传 payload）。Airoha
 | 重连 | 单次请求内最多重试 2 次、间隔 400 ms；断线后由 `ReconnectionDelegate` 重连 | 前两次间隔 400 ms，之后仍是 120 s | 缩短瞬断后的恢复时间，其余保持原样 |
 | 能力快照的传递 | 同一进程 | 蓝牙进程把快照放在连接状态广播里发给 app 进程；MIUI 蓝牙、妙享面板所在进程仍用静态档案 | 各进程的 `DeviceRegistry` 互不相通 |
 | 手动刷新状态 | 随时可查 | 握手进行中跳过，握手结束时会自动查一遍 | 避免与握手交错 |
-| ANC 命令族 | 按上报的 feature 建对应插件 | 能力门控与查询/设置/应答解析都改用本次连接上报的 feature 选族：`0x20` → ANC_V2（`00 1D 40`），`0x02` → ANC_V1（`00 1D 04`），`0x08` → AUDIO_CURATION（`00 1D 10`）；多个同时上报时按实机验证的 `ancPathFrom` 优先级 AUDIO_CURATION (`0x08`) > ANC_V2 (`0x20`) > ANC_V1 (`0x02`)；PUDDING 实机报 `0x20`，字节不变 | 消除"门控按 feature、命令按机型档案"两套权威造成的潜在不一致 |
-| ANC 模式与增益的线值映射 | Dart 决定，不可读 | 保留各机型现有映射 | 无法证实官方映射 |
+| ANC 模式与增益的线值映射 | ANC 序号 0-5 的 wire 映射为恒等；语义在 i18n 标签，默认 UI 顺序未被汇编钉死 | 保留各机型现有真机映射（[RE_REPORT.md](../../docs/RE_REPORT.md) §3.1 认为它仍权威） | 恒等映射已证，但默认列表顺序/各机型显示规则仍有开放项 |
 
-能力判定顺序：静态档案 → 运行时观察（只开不关）→ 本次连接的快照作为上限（没上报或被拒绝的 feature 关闭对应能力）→ 用户的手动开关（最后生效，优先级最高）。头部追踪和 ANC 实现方式没有对应的 feature，不做限制。ANC 的查询/设置命令族与能力门控共用同一个运行时 feature 选择（`AncPathSelector`），只有对应 feature 可用时才下发相应查询。
+能力判定顺序：静态档案 → 运行时观察（只开不关）→ 本次连接的快照作为上限（没上报或被拒绝的 feature 关闭对应能力）→ 用户的手动开关（最后生效，优先级最高）。头部追踪和 ANC 实现方式没有对应的 feature，不做限制。
 
 ## 10. 未证实清单
 
@@ -427,9 +429,9 @@ BLE 没有额外帧头（`GaiaFormatter$LeGatt` 直接透传 payload）。Airoha
 | Pudding 是否支持注册通知 `0x7` | 没有样本。实验分支在不支持时只按上报列表判断能力，日志会写 `no registration acknowledged` |
 | 官方 app 自己的收发字节 | 没有任何抓包；只有 HyperDrop 模块的单向接收日志 |
 | 发送方向的字节 | 日志里没有，TX 是由应答和代码反推的 |
-| `transportType`、`chipType` 的判定逻辑 | 在 Dart 里，不可读 |
-| `getDeviceFunc` 返回的内容与用途 | 只有方法名和日志串，返回结构未被抓到 |
-| ANC 模式序号 0-5 的含义、各机型功能界面的显示规则 | 在 Dart 里，不可读 |
+| `transportType` 的判定逻辑 | **已证（Native + Dart 汇编）**：源头是本地 `BluetoothDevice.getType()`（`PairedDevicesFetcher.smali:345`）→ native `FoundDevice.getBluetoothType().name()` 写入 `map["transportType"]`（`BluetoothConnectionHandler.smali:5514-5528`）；Dart `scanResultTransportType`/`BluetoothTransportType.normalize` 只做读取归一化并回传，`LOW_ENERGY`→BLE、其余→CLASSIC（[RE_REPORT.md](../../docs/RE_REPORT.md) §3.2）；`chipType` 的 UUID→枚举映射 `resolveChipTypeForConnection` 仍未挖 |
+| `getDeviceFunc` 返回的内容与用途 | 端点已证（Dart 汇编 `net/http_utils.dart` 0x4d3a08）；**响应体已按 110 款抓取**（`_re_verify/model_routes.json`/`.tsv`）：返回 UI/资源路由清单（如 `/jieli/adaptiveancV2`、`/bluetrum/anc`），仅 4/110 有 anc 路由；**不是 ANC 命令表**，命令路径由运行时 feature 决定（[RE_REPORT.md](../../docs/RE_REPORT.md) §3.3） |
+| ANC 模式序号 0-5 的含义、各机型功能界面的显示规则 | 序号→wire 恒等映射已证（[RE_REPORT.md](../../docs/RE_REPORT.md) §3.1）；i18n 语义标签已证；**默认 UI 列表顺序未被汇编钉死且可被用户拖拽改写** |
 | 未注册通知时 feature 的命令是否可用 | 官方总是先注册再使用，没有反例样本 |
 | BLE GAIA 通道的完整时序 | 代码已读，HyperDrop 未实现，也没有实测 |
 | 版本号如何逐项影响命令变体 | 只确认了 BASIC 版本大于等于 2 时会写协议参数这一个用法 |

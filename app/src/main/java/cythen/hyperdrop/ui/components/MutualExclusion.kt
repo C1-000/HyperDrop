@@ -1,6 +1,5 @@
 package cythen.hyperdrop.ui.components
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,11 +10,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import cythen.hyperdrop.R
-import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 
 /**
@@ -138,24 +137,21 @@ fun MutualExclusionDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
+                TextButton(
                     text = stringResource(R.string.cancel),
-                    color = Color.Unspecified,
-                    modifier = Modifier
-                        .clickable { state.dismiss() }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    onClick = { state.dismiss() },
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
+                TextButton(
                     text = stringResource(R.string.conflict_switch),
-                    color = Color(0xFF007AFF),
-                    modifier = Modifier
-                        .clickable {
-                            state.dismiss()
-                            onApply(target)
-                        }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    onClick = {
+                        state.dismiss()
+                        onApply(target)
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
                 )
             }
         }

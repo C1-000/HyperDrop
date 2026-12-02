@@ -45,6 +45,7 @@ import cythen.hyperdrop.pods.WearStatus
 import cythen.hyperdrop.ui.ControlPendingState
 import cythen.hyperdrop.ui.components.AncSwitch
 import cythen.hyperdrop.ui.components.ExclusionStates
+import cythen.hyperdrop.ui.components.GainTabRow
 import cythen.hyperdrop.ui.components.MutualExclusionDialog
 import cythen.hyperdrop.ui.components.MutualExclusionTarget
 import cythen.hyperdrop.ui.components.rememberMutualExclusionState
@@ -54,7 +55,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Text
 import cythen.hyperdrop.pods.EqPreset
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 
@@ -427,6 +427,8 @@ private fun LazyListScope.podControlItems(
     }
 
     // 1. Gain — shown only when the device profile declares gain control.
+    //    Rendered as a horizontal contour tab row (same style as the ANC strength
+    //    picker) with localised 高/中/低 labels instead of a dropdown.
     if (capabilities.gainSupported) {
         item {
             val gainOptions = capabilities.gainLabels.ifEmpty {
@@ -437,14 +439,26 @@ private fun LazyListScope.podControlItems(
                 )
             }
             Card(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                OverlayDropdownPreference(
-                    title = stringResource(R.string.pudding_gain_title),
-                    summary = stringResource(R.string.pudding_gain_summary),
-                    items = gainOptions,
-                    selectedIndex = gainLevel.coerceIn(0, gainOptions.size - 1),
-                    onSelectedIndexChange = { onGainLevelChange(it.coerceIn(0, gainOptions.size - 1)) },
-                    enabled = controlEnabled(pending?.gain)
-                )
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.pudding_gain_title),
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.pudding_gain_summary),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                    )
+                    GainTabRow(
+                        labels = gainOptions,
+                        selectedIndex = gainLevel.coerceIn(0, gainOptions.size - 1),
+                        onSelected = { onGainLevelChange(it.coerceIn(0, gainOptions.size - 1)) },
+                        enabled = controlEnabled(pending?.gain),
+                    )
+                }
             }
         }
     }

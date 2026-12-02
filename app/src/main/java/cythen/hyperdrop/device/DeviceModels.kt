@@ -95,7 +95,8 @@ object DeviceModels {
 
     private val gainIdentity = intArrayOf(0, 1, 2)
     private val gainReversed = intArrayOf(2, 1, 0)
-    private val gainLabels = listOf("Low", "Medium", "High")
+    // Gain labels are localised by the UI from string resources; do not bake English here.
+    private val gainLabels = emptyList<String>()
 
     // ---- Shared archive caches (deduplicated by wire/flag signature) ---------------
 
