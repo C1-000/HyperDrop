@@ -207,7 +207,10 @@ object DeviceModels {
         displayName: String,
         aliases: List<String>,
         imageKey: String = id,
-        pairs: List<Pair<NoiseControlMode, Int>> = ac4Pairs,
+        // ANC levels come ONLY from the archive: GET_SUPPORTED_FEATURES cannot enumerate
+        // them (it only says an ANC plugin exists). Default to the conservative three-state
+        // set; models with real-device evidence for a wind-noise level pass ac4Pairs explicitly.
+        pairs: List<Pair<NoiseControlMode, Int>> = ac3Pairs,
         path: AncPathKind = AncPathKind.AUDIO_CURATION,
         gain: IntArray? = null,
         led: Boolean = false,
@@ -256,7 +259,7 @@ object DeviceModels {
     /** Conservative declaration for a model with no real-hardware evidence. */
     private val conservativeCaps: CapabilityProfile
         get() = inferredCapability(
-            modes = ancOptions(ac4Pairs.map { it.first }.filter { it.isNoiseCancellation() }),
+            modes = ancOptions(ac3Pairs.map { it.first }.filter { it.isNoiseCancellation() }),
             spatial = false, headTracking = false, gain = false, led = false,
             promptTone = false, lhdc = false, dualConnection = false,
             batteryForm = BatteryForm.TWS_THREE_WAY,
@@ -341,12 +344,12 @@ object DeviceModels {
         inferred("edge", "MOONDROP EDGE", listOf("edge"), "moondrop_edge", pairs = ac3Pairs, gain = gainIdentity, batteryForm = BatteryForm.SINGLE_DEVICE),
         inferred("edge2", "MOONDROP EDGE 2", listOf("edge2", "edgeii"), "moondrop_edge_2", pairs = ac3Pairs, gain = gainIdentity, batteryForm = BatteryForm.SINGLE_DEVICE),
         inferred("moondrop_evo_2", "Moondrop EVO 2", listOf("Moondrop EVO 2"), "moondrop_evo_2"),
-        // MoonEar real-device verified: AudioCuration 4-gang [1,2,4,3]/[0,1,2,3] (the
-        // ac4Pairs + AUDIO_CURATION default), reversed gain, no LED. Both 梦回 (Golden Ages)
+        // MoonEar real-device verified: AudioCuration 4-gang [1,2,4,3]/[0,1,2,3] including
+        // a wind-noise level (ac4Pairs), reversed gain, no LED. Both 梦回 (Golden Ages)
         // and 梦回2 (GA2) expose LC3 + LDAC codecs. 梦回2 additionally has spatial audio
         // (per real-device feedback; the earlier removal was based on a misread).
-        inferred("golden_ages", "MOONDROP Golden Ages", listOf("goldenages"), "moondrop_golden_ages", gain = gainReversed, lc3 = true, ldac = true, verified = true),
-        inferred("golden_ages_2", "MOONDROP Golden Ages 2", listOf("goldenages2", "ga2", "goldenagesii"), "moondrop_golden_ages_2", gain = gainReversed, promptTone = true, lc3 = true, ldac = true, spatial = true, verified = true),
+        inferred("golden_ages", "MOONDROP Golden Ages", listOf("goldenages"), "moondrop_golden_ages", pairs = ac4Pairs, gain = gainReversed, lc3 = true, ldac = true, verified = true),
+        inferred("golden_ages_2", "MOONDROP Golden Ages 2", listOf("goldenages2", "ga2", "goldenagesii"), "moondrop_golden_ages_2", pairs = ac4Pairs, gain = gainReversed, promptTone = true, lc3 = true, ldac = true, spatial = true, verified = true),
         inferred("moondrop_littlewhite", "MOONDROP littlewhite", listOf("littlewhite"), "moondrop_littlewhite", batteryForm = BatteryForm.SINGLE_DEVICE),
         inferred("moondrop_mm3a", "MOONDROP MM3A", listOf("MOONDROP MM3A"), "moondrop_mm3a"),
         inferred("maca", "MOONDROP MACA", listOf("maca"), "moondrop_moca", lhdc = true, spatial = true),

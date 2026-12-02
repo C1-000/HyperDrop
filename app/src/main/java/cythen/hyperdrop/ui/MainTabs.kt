@@ -200,7 +200,7 @@ internal fun MainTabsScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .background(backgroundColor)
-                .padding(padding),
+                .padding(bottom = padding.calculateBottomPadding()),
         ) {
             HorizontalPager(
                 state = pagerState,

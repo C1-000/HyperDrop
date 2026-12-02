@@ -134,6 +134,14 @@ class DeviceCapabilitiesTest {
         assertFalse(st2.lhdcSupported)
         assertFalse(st2.lc3Supported)
         assertFalse(st2.ldacSupported)
+        // Space Travel 2 / Ultrasonic: user-corrected — no wind-noise level. They use the
+        // conservative three-state default (OFF/ANC/TRANSPARENCY), so the strength picker
+        // shows only basic ANC with no 抗风噪 level.
+        assertEquals(1, st2.ancModes.size)
+        assertEquals(NoiseControlMode.NOISE_CANCELLATION, st2.ancModes[0].mode)
+        val ultrasonic = DeviceRegistry.detectDeviceCapabilities("MOONDROP Ultrasonic")
+        assertEquals(1, ultrasonic.ancModes.size)
+        assertEquals(NoiseControlMode.NOISE_CANCELLATION, ultrasonic.ancModes[0].mode)
         // U.C.T.S: open-fit, hardware has NO ANC.
         val ucts = DeviceRegistry.detectDeviceCapabilities("Moondrop U.C.T.S.")
         assertTrue(ucts.ancModes.isEmpty())
