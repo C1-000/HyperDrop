@@ -76,6 +76,11 @@ private val YIELD_BLOCKED_ACTIONS = setOf(
 @SuppressLint("MissingPermission", "StaticFieldLeak")
 class DeviceSession {
 
+    init {
+        // Tag RFCOMM debug entries emitted by this process for the debug page.
+        RfcommLog.setSource("bluetooth")
+    }
+
     // Basic Objects
     private var socket: BluetoothSocket? = null
     private var mContext: Context? = null
@@ -599,7 +604,7 @@ class DeviceSession {
 
     private val routeCallback = object : MediaRouter2.RouteCallback() {
         override fun onRoutesUpdated(routes: List<MediaRoute2Info>) {
-            Log.v(TAG, "routes updated: $routes")
+            Log.v(TAG) { "routes updated: $routes" }
             this@DeviceSession.routes = routes
         }
     }
@@ -747,7 +752,7 @@ class DeviceSession {
         readerJob?.cancel()
         reconnectPending = false
         closeSocketOnly()
-        Log.i(TAG, "yield control: official app is alive")
+        Log.i(TAG, "control -> official app (lease fresh)")
         // Drop the MIUI bluetooth card: it would otherwise keep showing the last battery/ANC
         // snapshot we pushed, which is stale once the official app owns the channel.
         runCatching {
@@ -770,7 +775,7 @@ class DeviceSession {
         yielded = false
         yieldWatchJob?.cancel()
         yieldWatchJob = null
-        Log.i(TAG, "resume control: official app lease expired")
+        Log.i(TAG, "official app -> control (lease expired)")
         sendControlStateBroadcast(OppoPodsAction.ACTION_CONTROL_RESUMED)
         if (isConnected && ::mDevice.isInitialized) {
             connectRfcomm(initialDelayMs = 800L)
@@ -862,6 +867,7 @@ class DeviceSession {
             }
             closeSocketOnly()
             try {
+                val connectStartedAtMs = SystemClock.elapsedRealtime()
                 val newSocket = createRfcommSocket(mDevice)
                 newSocket.connect()
                 // A yield may have landed while connect() was blocking (cancellation
@@ -876,8 +882,14 @@ class DeviceSession {
                 socket = newSocket
                 reconnectAttempts.set(0)
                 reconnectPending = false
-                Log.d(TAG, "RFCOMM connected! uuid=${commandTable().sppUuid}")
-                RfcommLog.i(mContext, TAG, "connected uuid=${commandTable().sppUuid}")
+                Log.d(TAG) {
+                    "RFCOMM connected! uuid=${commandTable().sppUuid} " +
+                        "in ${SystemClock.elapsedRealtime() - connectStartedAtMs}ms"
+                }
+                RfcommLog.i(mContext, TAG) {
+                    "connected uuid=${commandTable().sppUuid} " +
+                        "in ${SystemClock.elapsedRealtime() - connectStartedAtMs}ms"
+                }
                 changeUIConnectionState("connecting")
 
                 startPacketReader(newSocket.inputStream)
@@ -974,7 +986,7 @@ class DeviceSession {
                     val bytesRead = inputStream.read(buffer)
                     if (bytesRead > 0) {
                         val chunk = buffer.copyOfRange(0, bytesRead)
-                        RfcommLog.d(mContext, "RFCOMM/RX", chunk.toHexString(HexFormat.UpperCase))
+                        RfcommLog.d(mContext, "RFCOMM/RX") { chunk.toHexString(HexFormat.UpperCase) }
                         decoder.feed(chunk).forEach(::handleGaiaPayload)
                     } else if (bytesRead == -1) {
                         Log.d(TAG, "RFCOMM stream ended")
@@ -995,7 +1007,10 @@ class DeviceSession {
 
     @OptIn(ExperimentalStdlibApi::class)
     private fun handleGaiaPayload(payload: ByteArray) {
-        Log.v(TAG, "GAIA payload: ${payload.toHexString(HexFormat.UpperCase)}")
+        describeGaiaFrame(payload)?.let { frame ->
+            RfcommLog.d(mContext, "RFCOMM/FRAME") { frame }
+            Log.d(TAG) { "GAIA frame: $frame" }
+        }
         when (val report = commandTable().parse(payload)) {
             is GaiaReport.AncMode -> {
                 // After an app-originated SET we already show the optimistic value. Some
@@ -1073,12 +1088,17 @@ class DeviceSession {
                 ) {
                     Log.i(TAG, "LHDC: ignoring transient OFF during reconnect grace")
                 } else {
-                    // A real LHDC state report proves the device supports this codec.
-                    DeviceRegistry.recordObservedCodec(deviceName(), DeviceRegistry.ObservedCodec.LHDC)
+                    // Only an ON state is evidence of the codec; DeviceRegistry also
+                    // ignores observation for verified models.
+                    DeviceRegistry.recordObservedCodec(
+                        deviceName(),
+                        DeviceRegistry.ObservedCodec.LHDC,
+                        report.enabled,
+                    )
                     currentLhdcEnabled = report.enabled
                     lhdcWriteGraceUntilMs = 0L
                     changeUILhdc(report.enabled)
-                    Log.i(TAG, "LHDC: ${report.enabled}")
+                    Log.i(TAG) { "LHDC: ${report.enabled} raw=${payload.toHexString(HexFormat.UpperCase)}" }
                 }
             }
             is GaiaReport.Lc3 -> {
@@ -1090,11 +1110,17 @@ class DeviceSession {
                 ) {
                     Log.i(TAG, "LC3: ignoring transient OFF during reconnect grace")
                 } else {
-                    DeviceRegistry.recordObservedCodec(deviceName(), DeviceRegistry.ObservedCodec.LC3)
+                    // Only an ON state is evidence of the codec; DeviceRegistry also
+                    // ignores observation for verified models.
+                    DeviceRegistry.recordObservedCodec(
+                        deviceName(),
+                        DeviceRegistry.ObservedCodec.LC3,
+                        report.enabled,
+                    )
                     currentLc3Enabled = report.enabled
                     lc3WriteGraceUntilMs = 0L
                     changeUILc3(report.enabled)
-                    Log.i(TAG, "LC3: ${report.enabled}")
+                    Log.i(TAG) { "LC3: ${report.enabled} raw=${payload.toHexString(HexFormat.UpperCase)}" }
                 }
             }
             is GaiaReport.Ldac -> {
@@ -1105,11 +1131,17 @@ class DeviceSession {
                 ) {
                     Log.i(TAG, "LDAC: ignoring transient OFF during reconnect grace")
                 } else {
-                    DeviceRegistry.recordObservedCodec(deviceName(), DeviceRegistry.ObservedCodec.LDAC)
+                    // Only an ON state is evidence of the codec; DeviceRegistry also
+                    // ignores observation for verified models.
+                    DeviceRegistry.recordObservedCodec(
+                        deviceName(),
+                        DeviceRegistry.ObservedCodec.LDAC,
+                        report.enabled,
+                    )
                     currentLdacEnabled = report.enabled
                     ldacWriteGraceUntilMs = 0L
                     changeUILdac(report.enabled)
-                    Log.i(TAG, "LDAC: ${report.enabled}")
+                    Log.i(TAG) { "LDAC: ${report.enabled} raw=${payload.toHexString(HexFormat.UpperCase)}" }
                 }
             }
             is GaiaReport.DualConnection -> {
@@ -1141,10 +1173,10 @@ class DeviceSession {
                 }
             }
             GaiaReport.GaiaNegotiation -> {
-                Log.d(TAG, "GAIA negotiation response: ${payload.toHexString(HexFormat.UpperCase)}")
+                Log.d(TAG) { "GAIA negotiation response: ${payload.toHexString(HexFormat.UpperCase)}" }
             }
             GaiaReport.Unknown -> {
-                Log.d(TAG, "Unhandled GAIA payload: ${payload.toHexString(HexFormat.UpperCase)}")
+                Log.d(TAG) { "Unhandled GAIA payload: ${payload.toHexString(HexFormat.UpperCase)}" }
             }
         }
     }
@@ -1204,11 +1236,12 @@ class DeviceSession {
         if (requestReason != null) reconnectNowForRequest(requestReason)
         try {
             val currentSocket = socket ?: run {
-                RfcommLog.w(mContext, "RFCOMM/TX", "socket null: ${packet.toHexString(HexFormat.UpperCase)}")
+                RfcommLog.w(mContext, "RFCOMM/TX") { "socket null: ${packet.toHexString(HexFormat.UpperCase)}" }
                 scheduleReconnect("socket null before send", immediate = requestReason != null)
                 return
             }
-            RfcommLog.d(mContext, "RFCOMM/TX", packet.toHexString(HexFormat.UpperCase))
+            noteTxForPairing(packet)
+            RfcommLog.d(mContext, "RFCOMM/TX") { packet.toHexString(HexFormat.UpperCase) }
             currentSocket.outputStream.write(packet)
             currentSocket.outputStream.flush()
         } catch (e: IOException) {
@@ -1218,15 +1251,56 @@ class DeviceSession {
         }
     }
 
+    /** Records the GAIA cmd/sub of an outgoing framed packet for [GaiaPairing] TX/RX correlation. */
+    private fun noteTxForPairing(packet: ByteArray) {
+        // Frame: FF <ver> <flags> <len> <payload=00 1D <cmd> <sub> ...>
+        if (packet.size < 8 || packet[0] != GaiaTransport.SOF.toByte()) return
+        if (packet[4] != 0x00.toByte() || packet[5] != 0x1D.toByte()) return
+        GaiaPairing.noteTx(
+            packet[6].toInt() and 0xFF,
+            packet[7].toInt() and 0xFF,
+            SystemClock.elapsedRealtime(),
+        )
+    }
+
+    /** Hex + `cmd sub` prefix + pairing annotation for one decoded GAIA payload, or null for non-GAIA bytes. */
+    @OptIn(ExperimentalStdlibApi::class)
+    private fun describeGaiaFrame(payload: ByteArray): String? {
+        if (payload.size < 4 || payload[0] != 0x00.toByte() || payload[1] != 0x1D.toByte()) return null
+        val cmd = payload[2].toInt() and 0xFF
+        val sub = payload[3].toInt() and 0xFF
+        val note = GaiaPairing.noteRx(cmd, sub, SystemClock.elapsedRealtime())
+        return buildString {
+            append(String.format("%02X %02X ", cmd, sub))
+            append(payload.toHexString(HexFormat.UpperCase))
+            note?.let {
+                append(" — ")
+                append(it)
+            }
+        }
+    }
+
     @OptIn(ExperimentalStdlibApi::class)
     fun sendDebugHex(hex: String) {
         val normalized = hex.filterNot { it.isWhitespace() || it == ':' || it == '-' }
         if (normalized.isEmpty() || normalized.length % 2 != 0 || !normalized.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
-            RfcommLog.e(mContext, "RFCOMM/DEBUG", "invalid HEX: $hex")
+            RfcommLog.e(mContext, "RFCOMM/DEBUG") { "invalid HEX: $hex" }
             return
         }
-        val packet = normalized.hexToByteArray()
-        RfcommLog.i(mContext, "RFCOMM/DEBUG", "send ${packet.size} bytes")
+        val bytes = normalized.hexToByteArray()
+        // Accept both full frames (FF ...) and bare payloads (00 1D <cmd> <sub> ...);
+        // bare payloads are wrapped with the v4 framer automatically.
+        val isFullFrame = bytes.size >= 2 && bytes[0] == GaiaTransport.SOF.toByte()
+        val packet = if (isFullFrame) bytes else {
+            if (bytes.size < 4) {
+                RfcommLog.e(mContext, "RFCOMM/DEBUG") { "payload too short (need 00 1D cmd sub ...): $hex" }
+                return
+            }
+            GaiaTransport.v4(bytes)
+        }
+        RfcommLog.i(mContext, "RFCOMM/DEBUG") {
+            "send ${packet.size} bytes${if (isFullFrame) " (raw frame)" else " (framed payload)"}"
+        }
         sendPacketSafe(packet, "rfcomm debug send")
     }
 

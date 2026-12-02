@@ -123,11 +123,12 @@ data class CapabilityProfile(
                 it.copy(promptToneSupported = true, promptVolumeSupported = true)
             },
             ObservationRule(F_DAC_GAIN) { it.copy(gainSupported = true) },
-            // GAIA feature 16 only signals "codec control present"; the bitmask cannot
+            // GAIA feature 16 only signals "codec control present"; the list cannot
             // distinguish LC3 / LDAC / LHDC. Codec capabilities are opened exclusively by
-            // a successful per-codec state GET report (DeviceRegistry.recordObservedCodec),
-            // so this rule deliberately opens no codec — declaring them here would show
-            // codec switches that a device may not actually support.
+            // a per-codec state report that said ON (DeviceRegistry.recordObservedCodec),
+            // and only for models that are not verified: a codec GET answers 0 for a codec
+            // the hardware lacks too. Declaring codecs here would show switches on devices
+            // that do not actually support them.
             ObservationRule(F_CODEC_TYPE) { it },
             ObservationRule(F_LED) { it.copy(ledSupported = true) },
             ObservationRule(F_ONEBRINGTWO) { it.copy(dualConnectionSupported = true) },

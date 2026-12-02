@@ -51,7 +51,7 @@ object FocusIslandUtil {
             val leftConnected = batteryParams.left?.isConnected == true
             val rightConnected = batteryParams.right?.isConnected == true
             if (!leftConnected && !rightConnected) {
-                android.util.Log.d(TAG, "skip island: no connected ear")
+                Log.d(TAG, "skip island: no connected ear")
                 return false
             }
 
@@ -63,8 +63,7 @@ object FocusIslandUtil {
             val moduleContext = runCatching {
                 context.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
             }.getOrElse {
-                android.util.Log.e(TAG, "createPackageContext failed for ${BuildConfig.APPLICATION_ID}", it)
-                Log.e(TAG, "createPackageContext failed", it)
+                Log.e(TAG, "createPackageContext failed for ${BuildConfig.APPLICATION_ID}", it)
                 return false
             }
 
@@ -75,7 +74,7 @@ object FocusIslandUtil {
             val leftBitmap = BitmapFactory.decodeResource(moduleContext.resources, art.left)
             val rightBitmap = BitmapFactory.decodeResource(moduleContext.resources, art.right)
             if (leftBitmap == null || rightBitmap == null) {
-                android.util.Log.e(TAG, "decode island icons failed left=$leftBitmap right=$rightBitmap")
+                Log.e(TAG) { "decode island icons failed left=$leftBitmap right=$rightBitmap" }
                 return false
             }
 
@@ -171,11 +170,9 @@ object FocusIslandUtil {
                 runCatching { nm.cancel(NOTIFICATION_ID) }
             }, DISMISS_DELAY_MS)
 
-            android.util.Log.d(TAG, "Focus Island shown L=$leftText R=$rightText package=${context.packageName}")
-            Log.d(TAG, "Focus Island shown: L=$leftText% R=$rightText%")
+            Log.d(TAG) { "Focus Island shown L=$leftText R=$rightText package=${context.packageName}" }
             return true
         } catch (e: Throwable) {
-            android.util.Log.e(TAG, "Failed to show Focus Island", e)
             Log.e(TAG, "Failed to show Focus Island", e)
             return false
         }

@@ -32,10 +32,12 @@ object DeviceRegistry {
     private val observedFeatures = HashMap<String, Set<Int>>()
 
     /**
-     * Per-device codecs confirmed by a real codec-state GET report at runtime. The
-     * GET_SUPPORTED_FEATURES bitmask only says "codec control exists" (feature 16) and
-     * cannot tell LC3/LDAC/LHDC apart, so a successful per-codec GET response is the
-     * only trustworthy evidence. Observation opens a capability, never closes one.
+     * Per-device codecs proven at runtime by a codec-state report that said ON. The
+     * GET_SUPPORTED_FEATURES list only says "codec control exists" (feature 16) and
+     * cannot tell LC3/LDAC/LHDC apart, and a per-codec GET answers 0 both for a codec
+     * the device has switched off and for a codec it does not have at all — so only an
+     * ON state is evidence (see [recordObservedCodec]). Observation opens a capability
+     * on an inferred model, never closes a declared one.
      */
     enum class ObservedCodec { LC3, LDAC, LHDC }
 
@@ -72,11 +74,21 @@ object DeviceRegistry {
     }
 
     /**
-     * Record a codec confirmed by a successful state GET response. Codec observations
-     * accumulate for the session and are the runtime basis for opening the matching
-     * capability on devices whose factory declaration left it closed.
+     * Record a codec-state report for [deviceName]. Two rules keep a codec switch from
+     * appearing on hardware that does not have the codec:
+     *
+     * 1. Only an ON state ([enabled]) is evidence. A state of 0 is ambiguous, and taking
+     *    it as support showed LC3 / LDAC switches on the LHDC-only PUDDING, whose firmware
+     *    answers those GETs as well.
+     * 2. A verified profile's codec set was confirmed on a real unit and is final. Only
+     *    inferred and unknown models learn codecs from observation, because firmware may
+     *    also answer ON for a codec the hardware lacks.
+     *
+     * Observations accumulate for the session; they never close a declared codec.
      */
-    fun recordObservedCodec(deviceName: String, codec: ObservedCodec) {
+    fun recordObservedCodec(deviceName: String, codec: ObservedCodec, enabled: Boolean) {
+        if (!enabled) return
+        if (profileFor(deviceName).verified) return
         val key = featureKey(deviceName)
         observedCodecs[key] = observedCodecs[key].orEmpty() + codec
     }
@@ -117,7 +129,8 @@ object DeviceRegistry {
         val observed = observedFeatures[key].orEmpty()
         val base = resolveCapabilities(declared, observed)
         val codecs = observedCodecs[key].orEmpty()
-        // A confirmed codec GET report opens exactly that codec; never closes a declared one.
+        // A confirmed ON codec report opens exactly that codec; never closes a declared one.
+        // [recordObservedCodec] already dropped OFF reports and verified models.
         val withCodecs = base.copy(
             lc3Supported = base.lc3Supported || codecs.contains(ObservedCodec.LC3),
             ldacSupported = base.ldacSupported || codecs.contains(ObservedCodec.LDAC),

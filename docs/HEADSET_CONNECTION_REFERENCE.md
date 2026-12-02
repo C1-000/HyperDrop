@@ -146,6 +146,14 @@ MoonEar `DeviceMatcher.kt` 三级判定：
 
 `codecSet(codec, on) = v3Packet(0x10, codec, byteArrayOf(if (on) 1 else 0))`。这印证了 HyperDrop 现有 LHDC 命令字节 `00 1D 20 05`（GET）/ `00 1D 20 06`（SET）正确；LC3 为 GET `00 1D 20 01` / SET `00 1D 20 03`，本轮据此在 HyperDrop 后端补齐 LC3 能力位、命令与控件。
 
+**HyperDrop 的编码探测判定（2026-11-26 修正）**：feature 16 只说明"存在编码控制"，分不出 LC3 / LDAC / LHDC，所以 HyperDrop 连接后会逐项发三条状态查询。但**状态查询有回包不等于支持该编码**：回包只有一字节状态，`0` 既可能是"支持但当前关闭"，也可能是"根本没有这个编码"。官方 `V3CodecPlugin` 同样只是把回包首字节按 `== 1` 发布成开/关，并不区分"不支持"（固件回 ERROR 时 `onError` 是空操作，界面上什么都不出现）。PUDDING（仅 LHDC）的固件会对 LC3 / LDAC 查询给出状态为 0 的可解析回包（据现象推断，尚未取到原始帧），旧逻辑"有可解析回包即算支持"因此在 Pudding 上错误开放了 LC3、LDAC 开关。现行规则统一在 `DeviceRegistry.recordObservedCodec(deviceName, codec, enabled)` 执行：
+
+1. 只有状态为**开**（`enabled == true`）的回包才是该编码存在的证据，回 0 不计；
+2. **verified 机型的编码集合以档案为准**（真机确认过），观测不能再为它新增编码；要给 verified 机型加编码，直接改 `DeviceModels.kt` 的档案；
+3. 推断 / 未知名机型才按「档案 || 正向观测」开放编码开关。
+
+局限：推断机型上"支持但当前关闭"的编码不会被自动发现（保守取舍，避免误开）。编码状态行日志现附带原始帧（`LC3: <state> raw=<hex>`），便于下次取证。
+
 `DeviceFeatures.kt`（官方 App r14 反编译）feature id 全表节选：0 基础 / 1 耳机 / 2 降噪 / 8 音频定制 / 9 佩戴 / 13 电量 / 15 增益 / 16 编解码器 / 18 空间音频 / 19 指示灯 / 20 双连 / 24 电源控制 / 32 降噪V2 / 33 降噪V3。这也印证了 HyperDrop 在 beta2 把 `F_SPATIAL_AUDIO` 从 24 修正为 18（0x12）是正确的。
 
 ## 9. 其它 GAIA 命令与工程实践

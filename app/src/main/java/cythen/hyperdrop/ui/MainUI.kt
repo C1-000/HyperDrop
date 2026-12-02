@@ -14,8 +14,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.os.SystemClock
-import android.util.Log
 import android.widget.Toast
+import cythen.hyperdrop.hook.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -260,10 +260,9 @@ fun MainUI(
     )
 
     LaunchedEffect(displayTitle, displayCapabilities) {
-        Log.i(
-            "HyperDrop",
+        Log.i("HyperDrop") {
             "capability check: deviceName='$displayTitle', adaptive=${displayCapabilities.adaptiveSupported}, spatial=${displayCapabilities.spatialAudioSupported}, spatialSoundSwitch=${displayCapabilities.spatialSoundSwitchSupported}"
-        )
+        }
     }
 
     LaunchedEffect(displayTitle) {
@@ -379,26 +378,29 @@ fun MainUI(
                     }
 
                     OppoPodsAction.ACTION_LHDC_CHANGED -> {
-                        lhdcEnabled.value = p1.getBooleanExtra("enabled", lhdcEnabled.value)
+                        val codecEnabled = p1.getBooleanExtra("enabled", lhdcEnabled.value)
+                        lhdcEnabled.value = codecEnabled
                         pending.lhdc.value = false
                         p1.getStringExtra("device_name")?.let { name ->
-                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LHDC)
+                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LHDC, codecEnabled)
                         }
                     }
 
                     OppoPodsAction.ACTION_LC3_CHANGED -> {
-                        lc3Enabled.value = p1.getBooleanExtra("enabled", lc3Enabled.value)
+                        val codecEnabled = p1.getBooleanExtra("enabled", lc3Enabled.value)
+                        lc3Enabled.value = codecEnabled
                         pending.lc3.value = false
                         p1.getStringExtra("device_name")?.let { name ->
-                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3)
+                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, codecEnabled)
                         }
                     }
 
                     OppoPodsAction.ACTION_LDAC_CHANGED -> {
-                        ldacEnabled.value = p1.getBooleanExtra("enabled", ldacEnabled.value)
+                        val codecEnabled = p1.getBooleanExtra("enabled", ldacEnabled.value)
+                        ldacEnabled.value = codecEnabled
                         pending.ldac.value = false
                         p1.getStringExtra("device_name")?.let { name ->
-                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC)
+                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, codecEnabled)
                         }
                     }
 

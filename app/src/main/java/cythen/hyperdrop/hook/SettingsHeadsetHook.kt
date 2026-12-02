@@ -64,6 +64,18 @@ object SettingsHeadsetHook : HookContext() {
         hookFragmentState()
         hookDeviceProfilesSettings()
         hookBypassXiaomiHeadsetPage()
+        hookRfcommLogBridge()
+    }
+
+    /** Lets the module app's RFCOMM debug page pull logs from the Settings process. */
+    private fun hookRfcommLogBridge() {
+        runCatching {
+            hookAfter(findMethod("android.app.Application", "attach", Context::class.java)) {
+                val base = args[0] as? Context ?: return@hookAfter
+                if (base.packageName != "com.android.settings") return@hookAfter
+                RfcommLogBridge.install(base, "settings")
+            }
+        }.onFailure { Log.w(TAG, "rfcomm log bridge install skipped", it) }
     }
 
 

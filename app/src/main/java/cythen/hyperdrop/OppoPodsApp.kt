@@ -1,7 +1,7 @@
 package cythen.hyperdrop
 
 import android.app.Application
-import android.util.Log
+import cythen.hyperdrop.hook.Log
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import java.util.concurrent.CopyOnWriteArraySet
@@ -13,7 +13,7 @@ class OppoPodsApp : Application(), XposedServiceHelper.OnServiceListener {
     }
 
     override fun onServiceBind(service: XposedService) {
-        Log.d(TAG, "LSPosed service bound api=${service.apiVersion} framework=${service.frameworkName}/${service.frameworkVersionCode}")
+        Log.i(TAG) { "LSPosed service bound api=${service.apiVersion} framework=${service.frameworkName}/${service.frameworkVersionCode}" }
         xposedService = service
         notifyListeners(service)
     }

@@ -42,6 +42,7 @@ class HookEntry : XposedModule() {
 
     private fun loadHook(hook: HookContext, classLoader: ClassLoader, packageName: String) {
         Log.module = this
+        Log.process = packageName
         hook.module = this
         hook.appClassLoader = classLoader
         hook.packageName = packageName
@@ -53,6 +54,9 @@ class HookEntry : XposedModule() {
         }
         configListeners.add(listener)
         hook.prefs.registerOnSharedPreferenceChangeListener(listener)
-        hook.onHook()
+        // One failing hook install must not kill the others in the same process.
+        runCatching { hook.onHook() }.onFailure {
+            Log.e(TAG, "hook install failed: ${hook.javaClass.simpleName}", it)
+        }
     }
 }

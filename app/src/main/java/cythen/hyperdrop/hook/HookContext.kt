@@ -42,66 +42,124 @@ abstract class HookContext {
     fun hookAfter(method: Method, block: HookParam.() -> Unit) {
         module.hook(method).intercept { chain ->
             val result = chain.proceed()
-            HookParam(chain, result).apply(block).result
+            val param = HookParam(chain, result)
+            runCatching { param.block() }.onFailure {
+                Log.e(HOOK_CALLBACK_TAG, "hookAfter failed on ${method.declaringClass.simpleName}.${method.name}", it)
+            }
+            param.result
         }
     }
 
     fun hookBefore(method: Method, block: HookParam.() -> Unit) {
         module.hook(method).intercept { chain ->
-            val param = HookParam(chain, null).apply(block)
+            val param = HookParam(chain, null)
+            runCatching { param.block() }.onFailure {
+                Log.e(HOOK_CALLBACK_TAG, "hookBefore failed on ${method.declaringClass.simpleName}.${method.name}", it)
+            }
             if (param.hasResult) param.result else chain.proceed()
         }
     }
 
     fun hookConstructorAfter(constructor: Constructor<*>, block: HookParam.() -> Unit) {
         module.hook(constructor).intercept { chain ->
-            chain.proceed().also { HookParam(chain, it).apply(block) }
+            chain.proceed().also { instance ->
+                val param = HookParam(chain, instance)
+                runCatching { param.block() }.onFailure {
+                    Log.e(HOOK_CALLBACK_TAG, "hookConstructorAfter failed on ${constructor.declaringClass.simpleName}", it)
+                }
+            }
         }
+    }
+
+    companion object {
+        private const val HOOK_CALLBACK_TAG = "HyperDrop-HookParam"
     }
 }
 
+/**
+ * Unified logger for every process.
+ *
+ * - In hooked processes `module` is set by [HookEntry] and output goes through
+ *   the Xposed API; in the module app process it falls back to `android.util.Log`.
+ * - Message strings are only built when the level gate passes — prefer the
+ *   lambda overloads for anything non-trivial (hex dumps, toString, describe()).
+ * - `process` is set to the host package by [HookEntry] so multi-process logs
+ *   are distinguishable; it stays null in the module app process.
+ * - Levels map to real logcat priorities (VERBOSE/DEBUG/INFO/WARN/ERROR).
+ */
 object Log {
     @Volatile
     var module: XposedModule? = null
 
-    fun v(tag: String, message: String) {
+    @Volatile
+    var process: String? = null
+
+    fun v(tag: String, message: () -> String) {
         if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_DEBUG) return
-        module?.log(android.util.Log.INFO, tag, message)
+        emit(android.util.Log.VERBOSE, tag, message())
     }
 
-    fun i(tag: String, message: String) {
+    fun d(tag: String, message: () -> String) {
+        if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_DEBUG) return
+        emit(android.util.Log.DEBUG, tag, message())
+    }
+
+    fun d(tag: String, message: () -> String, throwable: Throwable) {
+        if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_DEBUG) return
+        emit(android.util.Log.DEBUG, tag, message(), throwable)
+    }
+
+    fun i(tag: String, message: () -> String) {
         if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_BASIC) return
-        module?.log(android.util.Log.INFO, tag, message)
+        emit(android.util.Log.INFO, tag, message())
     }
 
-    fun d(tag: String, message: String) {
-        if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_DEBUG) return
-        module?.log(android.util.Log.INFO, tag, message)
+    fun w(tag: String, message: () -> String) {
+        if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_BASIC) return
+        emit(android.util.Log.WARN, tag, message())
     }
+
+    fun e(tag: String, message: () -> String) {
+        if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_BASIC) return
+        emit(android.util.Log.ERROR, tag, message())
+    }
+
+    fun v(tag: String, message: String) = v(tag) { message }
+
+    fun d(tag: String, message: String) = d(tag) { message }
+
+    fun i(tag: String, message: String) = i(tag) { message }
+
+    fun w(tag: String, message: String) = w(tag) { message }
+
+    fun e(tag: String, message: String) = e(tag) { message }
 
     fun d(tag: String, message: String, throwable: Throwable) {
         if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_DEBUG) return
-        module?.log(android.util.Log.ERROR, tag, message, throwable)
-    }
-
-    fun w(tag: String, message: String) {
-        if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_BASIC) return
-        module?.log(android.util.Log.INFO, tag, message)
+        emit(android.util.Log.DEBUG, tag, message, throwable)
     }
 
     fun w(tag: String, message: String, throwable: Throwable) {
         if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_BASIC) return
-        module?.log(android.util.Log.ERROR, tag, message, throwable)
-    }
-
-    fun e(tag: String, message: String) {
-        if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_BASIC) return
-        module?.log(android.util.Log.ERROR, tag, message)
+        emit(android.util.Log.WARN, tag, message, throwable)
     }
 
     fun e(tag: String, message: String, throwable: Throwable) {
         if (ConfigManager.logLevel() < ConfigManager.LOG_LEVEL_BASIC) return
-        module?.log(android.util.Log.ERROR, tag, message, throwable)
+        emit(android.util.Log.ERROR, tag, message, throwable)
+    }
+
+    private fun emit(priority: Int, tag: String, message: String, throwable: Throwable? = null) {
+        val full = process?.let { "[$it] $message" } ?: message
+        val m = module
+        if (m != null) {
+            if (throwable != null) m.log(priority, tag, full, throwable) else m.log(priority, tag, full)
+        } else {
+            val text = if (throwable != null) {
+                "$full\n${android.util.Log.getStackTraceString(throwable)}"
+            } else full
+            android.util.Log.println(priority, tag, text)
+        }
     }
 }
 

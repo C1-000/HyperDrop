@@ -10,6 +10,7 @@ import cythen.hyperdrop.BuildConfig
 import cythen.hyperdrop.config.ConfigManager
 import cythen.hyperdrop.hook.HookContext
 import cythen.hyperdrop.hook.Log
+import cythen.hyperdrop.hook.RfcommLogBridge
 import cythen.hyperdrop.hook.callMethod
 import cythen.hyperdrop.hook.getObjectField
 import cythen.hyperdrop.hook.setObjectField
@@ -468,6 +469,7 @@ object MiLinkServiceHook : HookContext() {
             ?: runCatching { getObjectField(lastAncBatteryController, "context") as? Context }.getOrNull()
             ?: return
         context = ownerContext.applicationContext ?: ownerContext
+        context?.let { RfcommLogBridge.install(it, "milink") }
     }
 
     internal fun notifySpatialUiChanged(owner: Any?, device: BluetoothDevice, mode: Int) {

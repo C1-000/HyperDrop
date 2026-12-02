@@ -348,17 +348,17 @@ class DeviceCapabilitiesTest {
         assertFalse(coarseOnly.lc3Supported)
         assertFalse(coarseOnly.ldacSupported)
 
-        // A confirmed per-codec GET report opens exactly that codec, on the matching key.
+        // A confirmed per-codec ON report opens exactly that codec, on the matching key.
         val name = "MOONDROP codec probe test"
         DeviceRegistry.clearObservedFeatures(name)
         assertFalse(DeviceRegistry.detectDeviceCapabilities(name).lc3Supported)
-        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3)
+        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, enabled = true)
         val observed = DeviceRegistry.detectDeviceCapabilities(name)
         assertTrue(observed.lc3Supported)
         assertFalse(observed.ldacSupported)
         assertFalse(observed.lhdcSupported)
-        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC)
-        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LHDC)
+        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = true)
+        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LHDC, enabled = true)
         val all = DeviceRegistry.detectDeviceCapabilities(name)
         assertTrue(all.lc3Supported)
         assertTrue(all.ldacSupported)
@@ -366,6 +366,68 @@ class DeviceCapabilitiesTest {
         // Clearing observations also clears codec attribution (e.g. device switch).
         DeviceRegistry.clearObservedFeatures(name)
         assertFalse(DeviceRegistry.detectDeviceCapabilities(name).lc3Supported)
+    }
+
+    @Test
+    fun `a codec state of OFF is not evidence that the codec exists`() {
+        // PUDDING's firmware answers the LC3 / LDAC GETs with 0 although the hardware is
+        // LHDC-only: 0 means both "supported but switched off" and "no such codec", so it
+        // must not open a codec switch on a model that does not declare one.
+        val name = "MOONDROP codec off probe"
+        DeviceRegistry.clearObservedFeatures(name)
+        try {
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, enabled = false)
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = false)
+            val off = DeviceRegistry.detectDeviceCapabilities(name)
+            assertFalse(off.lc3Supported)
+            assertFalse(off.ldacSupported)
+            assertFalse(off.lhdcSupported)
+
+            // The same model still learns a codec from an ON report.
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = true)
+            val on = DeviceRegistry.detectDeviceCapabilities(name)
+            assertTrue(on.ldacSupported)
+            assertFalse(on.lc3Supported)
+            assertFalse(on.lhdcSupported)
+        } finally {
+            DeviceRegistry.clearObservedFeatures(name)
+        }
+    }
+
+    @Test
+    fun `a verified profile keeps its declared codecs whatever the firmware reports`() {
+        // PUDDING is verified and declares LHDC only. Even ON reports for LC3 / LDAC stay
+        // closed: a verified codec set was confirmed on a real unit and is final, so the
+        // way to add a codec to it is the archive itself.
+        val name = "MOONDROP PUDDING"
+        DeviceRegistry.clearObservedFeatures(name)
+        try {
+            assertTrue(DeviceRegistry.profileFor(name).verified)
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, enabled = true)
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = true)
+            val caps = DeviceRegistry.detectDeviceCapabilities(name)
+            assertFalse(caps.lc3Supported)
+            assertFalse(caps.ldacSupported)
+            assertTrue(caps.lhdcSupported)
+        } finally {
+            DeviceRegistry.clearObservedFeatures(name)
+        }
+    }
+
+    @Test
+    fun `an inferred catalogue model gains a codec only from an ON report`() {
+        val name = "MOONDROP EDGE"
+        DeviceRegistry.clearObservedFeatures(name)
+        try {
+            assertTrue(DeviceRegistry.isSupported(name))
+            assertFalse(DeviceRegistry.profileFor(name).verified)
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = false)
+            assertFalse(DeviceRegistry.detectDeviceCapabilities(name).ldacSupported)
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = true)
+            assertTrue(DeviceRegistry.detectDeviceCapabilities(name).ldacSupported)
+        } finally {
+            DeviceRegistry.clearObservedFeatures(name)
+        }
     }
 
     @Test

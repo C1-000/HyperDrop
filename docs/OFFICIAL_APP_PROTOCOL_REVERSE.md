@@ -1,8 +1,8 @@
 # 官方 Moondrop Link app 逆向：不同耳机的通信协议分析
 
 > 目标：为 HyperDrop 适配更多蓝牙协议/设备提供依据。
-> 分析对象：`moondrop link.apk`（111,071,316 B，SHA256 `04756B49ACFEA523758D86101C96C1824B7B209AE3A8836C07837088E795D2D5`），
-> 包名 `com.moondroplab.moondrop.moondrop_app`，Flutter + 原生混合架构。
+> 分析对象：`moondrop link.apk`（110,710,316 B，SHA256 `04756B49ACFEA523758D86101C96C1824B7B209AE3A8836C07837088E795D2D5`，v2.25.0c），
+> 包名 `com.moondroplab.moondrop.moondrop_app`，Flutter + 原生混合架构。Dart AOT 未混淆，已用 blutter 反编译为带注解汇编（见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3）。
 > 工作副本：`pudding\research\apps\moondrop link.apk`，解包目录 `_re\apk`。
 
 ## 0. 证据等级与方法
@@ -11,6 +11,7 @@
 |---|---|---|
 | **直接证据（一级）** | `pudding\_work\ml_smali\com\moondroplab\moondrop\moondrop_app\native\ble\source\*.smali` | 完整反编译 smali，含全部数值常量与帧逻辑。**9ECA 协议的最终判据** |
 | 直接证据 | `_re\libapp.strings.txt`（394,879 行，Dart AOT） | 路由表、方法名、日志串、芯片型号 |
+| 直接证据（一级） | `_dart_re\out\asm\moondrop_app\`（blutter 带注解汇编） | Dart 层控制流：transportType 归一化、ANC 序号映射、getDeviceFunc 端点 |
 | 直接证据 | `pudding\research\scripts\moondroplink.strings.txt`（106,960 行，dex） | 类名、UUID、SDK 符号 |
 | 直接证据 | `_re\apk\lib\arm64-v8a\*.so.strings.txt` | 各芯片 native 库算法符号 |
 | **二手（仅对照）** | `pudding\research\refs\MiuixMoondrop\MiuixMoondrop\{PROTOCOL.md,ADAPTATION.md}` | GAIA 逐字节命令表、机型档案；与官方 smali 冲突处以 smali 为准 |
@@ -29,8 +30,12 @@
 
 相关字符串证据：`=====>connectDeviceBT: resolved chipType='`（L7409）、`resolveChipTypeForConnection error: uuid=`（L7456）、Flutter 方法 `_resolveChipTypeForConnection@249487043`、`ChipType`（L24670）。
 
-**机型→功能列表是服务端下发**（`getDeviceFunc`/`loadSupportedBluetoothDevices(productType=)`），本地按 UUID 匹配。
+**机型→功能列表是服务端下发**：Dart `getDeviceFunc`（`net/http_utils.dart` 0x4d3a08）请求 `GET https://cdn-service.moondroplab.tech/api/v1/ota-config-app-resources/all`（query `version,appVersion`）；`products_all.json` 不含功能清单。本地按 UUID 匹配 chipType。
 → 对 HyperDrop 的启示：**识别应基于 UUID + 能力探测，而非设备名字符串**（当前 `DeviceModels.kt` 正是按名字 alias 匹配，这是根本差异）。
+
+**Dart 层补充（blutter 一级证据，详见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3）**：
+- `transportType` 来自本地 Android 蓝牙设备类型：`BluetoothDevice.getType()`（native `PairedDevicesFetcher.smali:345`，1=CLASSIC/2=LOW_ENERGY/3=DUAL）→ native `FoundDevice.getBluetoothType().name()` 写入 `map["transportType"]`（`BluetoothConnectionHandler.smali:5514-5528`）→ Dart `scanResultTransportType`（`utils/home_device_utils.dart` 0x51635c）→ `BluetoothTransportType.normalize`（`common/BluetoothTransportType.dart` 0x4d1ae8）`LOW_ENERGY`→BLE、其余→CLASSIC，再随 `connectDeviceBT` 传给 native。它是**运行时设备属性，不是服务端机型元数据**；HyperDrop 的连接分派应读取本次扫描/系统设备类型，缺省 SPP。
+- ANC UI 序号→wire 恒等：`_handleSetANCIndexEventV2`（`pages/device/DeviceV3.dart` 0x7d2764）→ `toStandardAncIndexV2`（`utils/device_utils.dart` 0x7d29b8，越界归零）→ `Mock.standardAncIndexMapV2`=`[0,1,2,3,4,5]`（`common/Mock.dart` 0x7d11ec）→ `setAncV2Mode(wire)`；模式名放在 i18n 标签中。ANC 拖拽排序经 `setAncV2SwitchConf` 写回耳机（native `00 1D 40 2A`）；默认列表顺序未从汇编钉死，HyperDrop 真机表仍权威。
 
 ## 2. 平台总览（app 实际支持的蓝牙芯片栈）
 
@@ -223,11 +228,11 @@ HEADER_SIZE = 0x4,  MAGIC = 0xA5,  PROTOCOL_VERSION = 0x01,  MAX_PAYLOAD_SIZE = 
 | EQ 格式 | GAIA + 9ECA 两套 | 仅高通 GAIA |
 
 **建议优先级**（详见 [CONTROL_PROTOCOL_BY_MODEL.md](CONTROL_PROTOCOL_BY_MODEL.md) §6）：
-0. **控制层方向确认：统一 GAIA，不要按 chipType 改协议栈**：smali 证明 `connectDeviceBT` 无条件进 GAIA、所有 ANC/EQ 走 GAIA。现有 43 款 inferred 默认 GAIA 的方向正确；真正要补的是逐款 **transport（BLE vs SPP）** 与 **ANC 命令路径（ANC_V2 vs AudioCuration）**，这必须实机探测。
-1. **实测补全的是 transport/命令路径，不是协议族**：对 43 款 inferred 机型补 BLE GATT/SPP 的 UUID + 特征扫描与抓包，确定走 BLE 还是 SPP、ANC 是 ANC_V2 还是 AudioCuration；参考 §2 各平台的识别特征。
+0. **控制层方向确认：统一 GAIA，不要按 chipType 改协议栈**：smali 证明 `connectDeviceBT` 无条件进 GAIA、所有 ANC/EQ 走 GAIA。现有 43 款 inferred 默认 GAIA 的方向正确；真正要补的是 **运行时 transport（BLE vs SPP）** 的实现与 **ANC 命令路径（ANC_V2 vs AudioCuration）** 的运行时 feature 判定。
+1. **区分"静态表里有什么"和"运行时该取什么"**：transport 是本地设备类型决定的运行时属性（无机型表），ANC 命令路径由 `GET_SUPPORTED_FEATURES` 上报的 feature 决定（`0x20`→ANC_V2、`0x8`→AudioCuration）；服务端 `getDeviceFunc` 的路由清单只做 UI/资源门控，不能当命令表。BLE GATT/SPP 的 UUID 与特征实现仍需按 §2 平台特征补齐。
 1b. **设备识别改造**：接入 BLE 扫描，按 service UUID 分派 —— `00001100…`→GAIA over BLE、`9ECA…`→蓝讯 9ECA 附加通道（音源/EQ，非 ANC）、Airoha `PRIM-/CHAR-…AirohaBLE`→络达（GAIA + 4 字节封装）、仅 SPP→GAIA over RFCOMM。蓝牙耳机的 ANC 无需按平台分派（一律 GAIA）。
 2. **实现 9ECA 作为 bluetrum 的附加功能通道**（投入产出比高）：帧仅 4 字节头、无校验、命令表完整（§4）；音源切换一帧 `A5 01 02 01 <src>`；EQ/SN/MIC 子协议均已明确。可直接对接已有的 `PodTransport.BLE_SRC_9ECA` 枚举位——但先用 UUID 扫描确认目标机型是否真的暴露 9ECA 服务（§4.1），不要假设所有 32 款 bluetrum 都用它；**它只管音源/EQ/MIC，不含 ANC（ANC 仍走 GAIA）**。
-3. **打通 GAIA over BLE（最大缺口）**：`connectDeviceBT` 的 `LOW_ENERGY` 分支是主流（多数机型 BLE），HyperDrop 目前只接通 RFCOMM、`PodTransport.BLE_GAIA` 未落地。service `00001100` + 特征 `1101/1102/1103` + CCCD `2902`；RFCOMM 现有 `GaiaTransport` 可复用命令表。
+3. **打通 GAIA over BLE**：是否 BLE 取决于运行时设备类型（`BluetoothDevice.getType()`/`transportType`），不存在"多数机型 BLE"的权威统计。HyperDrop 目前只接通 RFCOMM、`PodTransport.BLE_GAIA` 未落地；service `00001100` + 特征 `1101/1102/1103` + CCCD `2902`；RFCOMM 现有 `GaiaTransport` 可复用命令表。取不到 transport 时按 SPP 兜底（与官方缺省一致）。
 4. **通道仲裁**：参考 `OWNER_QUALCOMM_RFCOMM`/`OWNER_JIELI_OTA_SPP` 与 Jieli OTA 前断 GAIA 的逻辑，扩展现有 YieldPolicy 心跳租约，支持跨协议让出通道。
 5. **OTA 分发**：按 chipType + SKU 选择 `.fot`/`.ufw` 资源；蓝讯需维护 MAC→SKU 缓存。
 6. Actions/Bes：官方 app 无依据，暂不投入，除非另有 SDK。

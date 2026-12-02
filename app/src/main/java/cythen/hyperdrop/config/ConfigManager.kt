@@ -1,8 +1,8 @@
 package cythen.hyperdrop.config
 
 import android.content.SharedPreferences
-import android.util.Log
 import cythen.hyperdrop.device.SimulatedDevice
+import cythen.hyperdrop.hook.Log
 import io.github.libxposed.service.XposedService
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -307,9 +307,9 @@ object ConfigManager {
     private fun logConfigChange(source: String, oldConfig: AppConfig, newConfig: AppConfig) {
         val changes = changedFields(oldConfig, newConfig)
         if (changes.isEmpty()) {
-            Log.d(TAG, "$source config unchanged: $newConfig")
+            Log.d(TAG) { "$source config unchanged: $newConfig" }
         } else {
-            Log.d(TAG, "$source config changed: ${changes.joinToString()}")
+            Log.i(TAG) { "$source config changed: ${changes.joinToString()}" }
         }
     }
 

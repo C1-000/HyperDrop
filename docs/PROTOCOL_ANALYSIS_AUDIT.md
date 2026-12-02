@@ -19,7 +19,7 @@
 
 ## 1. 结论先行
 
-会话期间共有 **9 条确证错误**（其中 3 条已派生进 HyperDrop 代码），**9 条表述不严**，**4 条至今无法证实**。其中影响最大的三条：
+会话期间共有 **9 条确证错误**（其中 3 条已派生进 HyperDrop 代码），**9 条表述不严**，**4 条待证实项**（其中 C2 已在 Dart 层反编译后关闭，见 §5）。其中影响最大的三条：
 
 1. **`GET_SUPPORTED_FEATURES` 不是位图**，是 `(featureId, version)` 二元组数组。HyperDrop 按位图解析（`GenericGaiaCommandTable.kt:179-191`），**当前必然解析出垃圾 feature 集合**。
 2. **`AudioCuration SET_MODE` 不是 0x01/0x02/0x04 位掩码**，是单字节 mode 号。此前"EDGE 用位掩码"的说法来自二手文档，smali 不支持。
@@ -44,7 +44,7 @@
 | D5 | `Packets.kt` 充电位约定与 GAIA 混用 | **已修** | `Packets.kt` 的 `BatteryParser` KDoc 明确标注 0x80 充电位仅 OPPO AA 私有协议使用，GAIA 路径不得套用 |
 | D4 | `transports` 无人读取、BLE 未实现 | **未修（本轮明确暂缓）** | 仍是纯声明，连接路径硬编码 SPP；BLE GAIA / BLE_SRC_9ECA 传输层是适配更多机型的真正前置，工作量最大，另行安排 |
 | A2 / A4 / A5 / B7 / B8 | 帧语义与协商结论 | 无需改码 | 均为分析结论：AudioCuration 单字节写法本就正确；`001D410300` 为入站 RESPONSE；API 3.1 与 vendor 路由正交；ordinal/value 需区分。仅作文档知识保留 |
-| C1–C4 | 机型实际路径、mode 转换、9ECA 并存、EDGE 控制栈 | **未修（需实测）** | 本仓库无 HCI 抓包文件，实机日志中也无 `GET_SUPPORTED_FEATURES` 帧；只能抓包实测，文档不再给结论性描述 |
+| C1–C4 | 机型实际路径、mode 转换、9ECA 并存、EDGE 控制栈 | C2 已关闭；其余**未修（需实测）** | C2 现已由 Dart 反编译证明序号恒等映射（§5.1）；C1/C3/C4 本仓库无 HCI 抓包文件，实机日志中也无 `GET_SUPPORTED_FEATURES` 帧，只能抓包实测 |
 
 > 注意：D1 修复后 `GET_SUPPORTED_FEATURES` 才真正成为"运行时观测补全"的可信数据源；但在唯一受控机型 PUDDING 上从未触发该查询，故补全链路的端到端效果仍待实机验证。
 
@@ -65,7 +65,7 @@
 | 9 | `00 1D 41 03 00` 是 app→耳机命令 | **错误** | L3：该帧后紧跟 `noise mode: ui=1 wire=0`，是响应；`0x41` 高字节即 type=RESPONSE |
 | 10 | `00 0A 83 00 00 04 03 01` 中 `0x83` 是 commandValue、末位 `0x01` 是能力位 | **部分错误** | L1：`V1V2Packet.smali:195-300` → `0x8000` 是 ack 位；`V2ApiVersion.smali:25-127` → payload `[protocolVersion][major][minor]` |
 | 11 | `protocolv2/getNewest` 是蓝牙协议资源 | **错误** | L2：实际返回用户协议/隐私政策文本（version 1.1.0） |
-| 12 | 官方"无机型分支、只有一套全局定义" | **部分成立，需限定** | L1 可证 native 层无分支；Dart AOT（`libapp.so`）层**无法证实/证伪** |
+| 12 | 官方"无机型分支、只有一套全局定义" | **部分成立，需限定** | L1 可证 native 层无分支；Dart 层已用 blutter 反编译（§2.5）：`transportType` 来自本地蓝牙设备类型、ANC 序号为恒等映射，未见"机型→命令"查表，但 Dart 全部控制流未穷尽 |
 | 13 | `EDGE` 官方 chipType=bluetrum 与二手"GAIA v3"冲突 | **不构成冲突** | chipType=平台，控制协议可独立；措辞需改 |
 | 14 | `Actions`（炬芯）/`Bes`（恒玄）无实现 | **证据不足的证否** | 仅字符串检索阴性；`/bes` 路由存在，`/actions` 未证实存在 |
 | 15 | 9ECA 命令集无 ANC | 成立，但属 grep 阴性 | L1：`native/ble/source/**` 全目录 `setAnc|AncMode|NoiseCancel` 零命中 |
@@ -189,10 +189,10 @@
 
 ## 4. B 类：表述不严，需要加限定条件
 
-### B1 "官方无机型分支"只对 native 层成立
+### B1 "官方无机型分支"的边界
 
 - 可证（L1）：`AncV2Handler.smali:1886-1968` 读 `mode` → `check-cast Integer` → 仅校验 `0<=mode<6` → 直传 `setCurrentMode(I)`，无查表；`AncHandler.smali:648-720` 同样透传；`L23-33` 六个 `MODE_*` 常量是死常量（全文只在声明行出现）。
-- 不可证：Dart 层编译进 `libapp.so`（AOT snapshot），只能提取字符串，**不能反编译出控制流**。因此正确表述是"**native 层已排除机型查表；Dart 层无法证实或证伪**"，而不是"官方没有机型分支"。
+- Dart 层现已可用 blutter 反编译（未混淆，`_dart_re\out\asm\moondrop_app\`）。已核对的关键路径（见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3）：ANC 序号恒等映射（无"机型→mode"查表）、transportType 来自本地蓝牙设备类型（无"机型→传输"静态表）、"机型→功能/资源路由"来自服务端 `getDeviceFunc`（仅 UI/资源门控，非命令表）。因此原先"Dart 无法证实/证伪"的边界已收窄；但 Dart 全部控制流未穷尽，不能据此断言整个 app 绝无其它型号分支。
 
 ### B2 `EDGE` 的 chipType 与控制协议不冲突
 
@@ -244,16 +244,25 @@
 
 ---
 
-## 5. C 类：至今无法证实（必须靠实测）
+## 5. C 类：待证实项（需实测或未穷尽）
 
-| # | 未决问题 | 为什么 APK 里没有答案 |
+| # | 未决问题 | 现状 |
 |---|---|---|
-| C1 | 每一款机型实际走哪条控制路径（ANC_V2 / AudioCuration / 其它） | 官方不靠机型表分派（B1），路径由**固件**决定；app 用 `GET_SUPPORTED_FEATURES` 运行时探测 |
-| C2 | Dart 层是否还有一层 mode 语义转换 | `libapp.so` 是 AOT snapshot，只有字符串可读 |
-| C3 | 9ECA 与 GAIA 能否在同一物理连接上并存 | 代码层 `ble/source` 无 `disconnectGaia` 引用（L1），但能否并存受 BLE 连接数与固件策略限制（L5） |
-| C4 | `EDGE` 实际控制栈 | 官方 chipType=bluetrum，二手记录=GAIA v3 BLE，二者不冲突但都未在本机验证 |
+| C1 | 每一款机型实际走哪条控制路径（ANC_V2 / AudioCuration / 其它） | 官方不靠机型表分派（B1），路径由**固件**决定；app 用 `GET_SUPPORTED_FEATURES` 运行时探测；需逐款实测 |
+| C2 | Dart 层是否还有一层 mode 语义转换 | **已关闭**：blutter 反编译（[RE_REPORT.md](../../docs/RE_REPORT.md) §3.1）证明 ANC UI 序号经 `toStandardAncIndexV2` + `standardAncIndexMapV2` 恒等映射到 wire，native 只做范围检查；语义在 i18n 标签里。注：Dart 全部控制流未穷尽，恒等映射只对 AudioCuration/ANC V2 路径已证 |
+| C3 | 9ECA 与 GAIA 能否在同一物理连接上并存 | 代码层 `ble/source` 无 `disconnectGaia` 引用（L1），但能否并存受 BLE 连接数与固件策略限制（L5）；需实测 |
+| C4 | `EDGE` 实际控制栈 | 官方 chipType=bluetrum，二手记录=GAIA v3 BLE，二者不冲突但都未在本机验证；需实测 |
 
-**这四项只能靠真机验证**：对目标耳机开 HCI snoop（`btsnoop_hci.log`），用官方 app 操作一次 ANC/增益，再对齐帧。本仓库目前**没有任何 HCI 抓包文件**；日志中有 GAIA 会话的受控设备只有 MOONDROP Pudding（`3B:75:4A:DB:15:40`），另一 MAC `8C:51:09:BE:A1:1C`（Mijia Audio Glasses 2 A11C）仅出现在被动系统路由列表中，从未成为受控目标。
+C1/C3/C4 仍需真机验证：对目标耳机开 HCI snoop（`btsnoop_hci.log`），用官方 app 操作一次 ANC/增益，再对齐帧。本仓库目前**没有任何 HCI 抓包文件**；日志中有 GAIA 会话的受控设备只有 MOONDROP Pudding（`3B:75:4A:DB:15:40`），另一 MAC `8C:51:09:BE:A1:1C`（Mijia Audio Glasses 2 A11C）仅出现在被动系统路由列表中，从未成为受控目标。
+
+### 5.1 Dart 层新增结论（blutter 一级证据，本轮关闭 C2）
+
+Dart AOT 未混淆，已用 blutter 反编译为带注解汇编（`_dart_re\out\asm\moondrop_app\`），下列结论来自 [RE_REPORT.md](../../docs/RE_REPORT.md) §3：
+
+- **transportType**：源头是本地 `BluetoothDevice.getType()`（`PairedDevicesFetcher.smali:345`）→ native `FoundDevice.getBluetoothType().name()` 写入 `map["transportType"]`（`BluetoothConnectionHandler.smali:5514-5528`）→ Dart `scanResultTransportType`（`utils/home_device_utils.dart` 0x51635c）→ `BluetoothTransportType.normalize`（`common/BluetoothTransportType.dart` 0x4d1ae8）`LOW_ENERGY`→BLE、其余→CLASSIC；随 `connectDeviceBT` 回传 native。是运行时设备属性，不是服务端机型元数据；支持 §2.1 的"连接只看 transportType"结论。
+- **ANC 序号**：`DeviceV3.dart`(0x7d2764) → `toStandardAncIndexV2`（越界归零）→ `standardAncIndexMapV2`=`[0,1,2,3,4,5]` → `setAncV2Mode(wire)`；语义在 i18n 标签（`anc_effect1`=基础降噪/2=抗风噪/3=自适应降噪/4=LIVE 降噪）。支持 §7.1 的"native 只做 0<=mode<6"。
+- **ANC 排序写回**：`ANCPageV2` 的 `SetANCSortEventV2` → `setAncV2SwitchConf`（native `00 1D 40 2A`）；默认列表顺序未从汇编钉死，HyperDrop 真机表仍权威。
+- **getDeviceFunc**：`net/http_utils.dart` 0x4d3a08 → `GET …/ota-config-app-resources/all`，是"机型→功能/资源路由"来源；响应体已按 110 款抓取（`_re_verify/model_routes.*`），内容是 UI/资源门控（仅 4/110 有 anc 路由），不是命令表；ANC 命令路径由运行时 feature 决定。
 
 ---
 
@@ -283,8 +292,8 @@
 - 位置：`DeviceModels.kt:147-163`（`inferred()` 固定 `transports = listOf(PodTransport.RFCOMM_GAIA)`，实际出现于 L160/L174/L208/L278 四处）；`DeviceProfile.kt:44` 接口默认值同为 `RFCOMM_GAIA`
 - **更严重的事实**：`PodTransport` 声明了三个值（`DeviceModels.kt:13`），但全仓库对 `PodTransport.*` 的引用**只有上面那 5 处赋值**、没有任何读取点或分派逻辑；连接路径只有 SPP 一条 —— `DeviceSession.kt:587-588` `device.createRfcommSocketToServiceRecord(UUID.fromString(commandTable().sppUuid))`，`DeviceSession.kt:824` 重连复用同一函数。**没有 `BluetoothGatt` / `BluetoothLeScanner` 的任何引用**。也就是说 `BLE_GAIA` 与 `BLE_SRC_9ECA` 目前是**纯声明**。
 - 事实：官方云端 110 款产品的 chipType 中，蓝牙类为 bluetrum 43 / jieli 5 / qualcomm 4 / airoha 1；其余 chipType 属于非蓝牙平台，不在本项目范围。HyperDrop 只有 45 款、仅 2 款 verified
-- 风险：大量现代机型（尤其 EDGE 系列）很可能走 **BLE GATT**；即使不走 BLE，`transports` 这个字段也没被任何代码消费，等于"配了不用"
-- 建议：先让 `transports` 真正参与连接选择（按扫描到的 UUID：`00001101…` → SPP，`…/1100` → BLE GATT），再补 BLE 传输实现；否则新增机型时仍会硬走 SPP
+- 风险：是否走 BLE 取决于运行时设备类型（`BluetoothDevice.getType()`/`transportType`），无机型静态表可查；`transports` 这个字段也没被任何代码消费，等于"配了不用"
+- 建议：让连接分派读取运行时设备类型（2→LOW_ENERGY、1→CLASSIC、3→按 GATT 能力或保守选 SPP，取不到→SPP），不要按静态 `transports` 声明选择；再补 BLE 传输实现
 
 ### D5 【低】`Packets.kt` 的充电位约定与 GAIA 路径混用
 
@@ -363,8 +372,8 @@
 1. ~~修 `GenericGaiaCommandTable.kt:179-191` 二元组解析（D1）—— 唯一会污染运行时数据的确定性 bug。~~ **已修（v1.1.2beta2）**。
 2. ~~处理 ANC_V1 分支（D2）—— 删或改，别留着"看起来支持"。~~ **已修（v1.1.2beta2）**：改为 `GET/SET_CURRENT_MODE=0x04/0x05` + sub `0x04/0x05`。
 3. ~~电量解析加 `and 0x7F` 容错（D3），并把 `Packets.kt` 的充电位注释限定为 AA 专用（D5）。~~ **已修（v1.1.2beta2）**。
-4. 让 `transports` 真正参与连接分派（D4）—— 它现在只是声明，无人读取；连接路径硬编码 SPP。这一步是"适配更多设备"的真正前置条件。**未修，本轮明确暂缓**。
-5. 需要实测才能推进的部分（C1-C4）单独列一个"待抓包"清单，不再在文档里给结论性描述。**未修，需抓包实测**。
+4. 让连接分派读取运行时设备类型（D4）—— `transports` 现在只是声明、无人读取，连接路径硬编码 SPP；官方 transport 来自本地 `BluetoothDevice.getType()`，无机型静态表。改为运行时判定（取不到→SPP）后再补 BLE 实现，是"适配更多设备"的真正前置条件。**未修，本轮明确暂缓**。
+5. 需要实测才能推进的部分（C1/C3/C4）单独列一个"待抓包"清单，不再在文档里给结论性描述；C2 已由 Dart 反编译关闭。**未修，需抓包实测**。
 6. 附加（审计时未在清单内）：`F_SPATIAL_AUDIO` 值 24→18（B9/②）。**已修（v1.1.2beta2）**。
 
 最新状态汇总见 "1.5 修复状态" 表。

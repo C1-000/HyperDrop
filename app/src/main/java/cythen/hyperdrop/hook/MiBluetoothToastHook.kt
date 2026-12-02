@@ -287,7 +287,7 @@ object MiBluetoothToastHook : HookContext() {
         val bridgeReceiver = object : BroadcastReceiver() {
             override fun onReceive(p0: Context?, p1: Intent?) {
                 val receiverCtx = p0 ?: bridgeContext ?: return
-                android.util.Log.d("HyperDrop-Island", "bridge action=${p1?.action}")
+                Log.d("HyperDrop-Island", "bridge action=${p1?.action}")
                 when (p1?.action) {
                     focusAction,
                     "cythen.hyperdrop.action.sendstrongtoast" -> {
@@ -297,7 +297,7 @@ object MiBluetoothToastHook : HookContext() {
                         // bigIslandArea pops on the card post and retreats after
                         // islandTimeout. No separate 10086 carrier: a second carrier
                         // floated a duplicate island on top of the card's own one.
-                        android.util.Log.d("HyperDrop-Island", "Focus request handled by persistent card island")
+                        Log.d("HyperDrop-Island", "Focus request handled by persistent card island")
                     }
                     "com.android.bluetooth.headset.notification.cancle" -> {
                         val device = p1.getParcelableExtra(
@@ -360,6 +360,7 @@ object MiBluetoothToastHook : HookContext() {
         fun ensureBridgeReceiver(candidate: Context?) {
             if (candidate == null || bridgeReceiverRegistered) return
             val ctx = candidate.applicationContext ?: candidate
+            RfcommLogBridge.install(ctx, "xiaomi_bluetooth")
             val filter = IntentFilter(focusAction).apply {
                 // Keep the old action accepted so an in-flight process from an older module
                 // version cannot break the first reconnect after updating.
@@ -375,10 +376,10 @@ object MiBluetoothToastHook : HookContext() {
             }.onSuccess {
                 bridgeReceiverRegistered = true
                 bridgeContext = ctx
-                android.util.Log.d("HyperDrop-Island", "bridge receiver registered package=${ctx.packageName}")
+                Log.d("HyperDrop-Island", "bridge receiver registered package=${ctx.packageName}")
                 Log.d("HyperDrop", "Xiaomi Bluetooth island receiver registered")
             }.onFailure {
-                android.util.Log.e("HyperDrop-Island", "bridge receiver register failed", it)
+                Log.e("HyperDrop-Island", "bridge receiver register failed", it)
                 Log.e("HyperDrop", "Xiaomi Bluetooth island receiver register failed", it)
             }
         }

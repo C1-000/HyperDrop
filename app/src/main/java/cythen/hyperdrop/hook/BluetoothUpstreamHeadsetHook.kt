@@ -77,7 +77,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                         device,
                         args[5] as? String
                     )
-                    Log.d(TAG, "showNewConnectedToast patched device=${device.describe()} left=$leftBattery right=$rightBattery wear=$wearState oldLeft=${args[1]} oldRight=${args[2]} oldWear=${args[3]}")
+                    Log.d(TAG) { "showNewConnectedToast patched device=${device.describe()} left=$leftBattery right=$rightBattery wear=$wearState oldLeft=${args[1]} oldRight=${args[2]} oldWear=${args[3]}" }
                 }
                 Log.d(TAG, "MiuiBluetoothNotificationApi.showNewConnectedToast hook installed")
             }.onFailure { Log.w(TAG, "hook MiuiBluetoothNotificationApi.showNewConnectedToast skipped", it) }
@@ -99,7 +99,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                         }
                     }
                     patchHeadsetWearIslandBundle(bundle)
-                    Log.d(TAG, "invokeStatusBar upstream action=${args[1]} bundle=$bundle focus=${bundle?.getString("miui.focus.param")}")
+                    Log.d(TAG) { "invokeStatusBar upstream action=${args[1]} bundle=$bundle focus=${bundle?.getString("miui.focus.param")}" }
                 }
                 Log.d(TAG, "MiuiBluetoothNotification.invokeStatusBar debug hook installed")
             }.onFailure { Log.w(TAG, "hook MiuiBluetoothNotification.invokeStatusBar skipped", it) }
@@ -117,7 +117,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                     leftBattery?.let { setObjectField(request, "f18107b", it) }
                     rightBattery?.let { setObjectField(request, "f18108c", it) }
                     setObjectField(request, "f18109d", wearState)
-                    Log.d(TAG, "updateParameters patched device=${device.describe()} left=$leftBattery right=$rightBattery wear=$wearState")
+                    Log.d(TAG) { "updateParameters patched device=${device.describe()} left=$leftBattery right=$rightBattery wear=$wearState" }
                 }
                 Log.d(TAG, "MiuiBluetoothNotification.updateParameters hook installed")
             }.onFailure { Log.w(TAG, "hook MiuiBluetoothNotification.updateParameters skipped", it) }
@@ -219,7 +219,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                         currentAddress?.let { knownOppoAddresses.add(it.uppercase()) }
                     }
                 }
-                Log.d(TAG, "state action=${intent?.action} address=$currentAddress name=$currentName anc=$currentAnc battery=${currentBattery.debugString()}")
+                Log.d(TAG) { "state action=${intent?.action} address=$currentAddress name=$currentName anc=$currentAnc battery=${currentBattery.debugString()}" }
                 notifyRealStatus("broadcast:${intent?.action}")
             }
         }, filter, Context.RECEIVER_EXPORTED)
@@ -242,7 +242,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                 if (!isOppoPod(device)) return@hookBefore
                 lastOppoDevice = device
                 result = fakeSupport()
-                Log.d(TAG, "BinderC6776v.checkSupport forced device=${device.describe()} support=$result")
+                Log.d(TAG) { "BinderC6776v.checkSupport forced device=${device.describe()} support=$result" }
             }
             Log.d(TAG, "BinderC6776v.checkSupport hook installed")
         }.onFailure { Log.w(TAG, "hook BinderC6776v.checkSupport skipped", it) }
@@ -265,7 +265,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                     123 -> "4"
                     else -> "1"
                 }
-                Log.d(TAG, "BinderC6776v.setCommonCommand forced command=$command value=$value device=${device.describe()} result=$result")
+                Log.d(TAG) { "BinderC6776v.setCommonCommand forced command=$command value=$value device=${device.describe()} result=$result" }
                 sendRealStatus(device, "setCommonCommand:$command")
             }
             Log.d(TAG, "BinderC6776v.setCommonCommand hook installed")
@@ -284,7 +284,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                 if (callback != null && lastOppoDevice != null) {
                     rememberCallback(callback)
                     result = null
-                    Log.d(TAG, "BinderC6776v.register swallowed callback=$callback device=${lastOppoDevice.describe()}")
+                    Log.d(TAG) { "BinderC6776v.register swallowed callback=$callback device=${lastOppoDevice.describe()}" }
                     requestBluetoothStatus("register")
                     sendRealStatus(lastOppoDevice, "register")
                     sendRealStatusDelayed(lastOppoDevice, "register-refresh", 350L)
@@ -297,7 +297,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                 lastOppoDevice = device
                 rememberCallback(callback)
                 result = null
-                Log.d(TAG, "BinderC6776v.registerCallbackDevice swallowed callback=$callback device=${device.describe()}")
+                Log.d(TAG) { "BinderC6776v.registerCallbackDevice swallowed callback=$callback device=${device.describe()}" }
                 requestBluetoothStatus("registerCallbackDevice")
                 sendRealStatus(device, "registerCallbackDevice")
                 sendRealStatusDelayed(device, "registerCallbackDevice-refresh", 350L)
@@ -308,7 +308,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                 if (!isOppoPod(device) || callback == null) return@hookBefore
                 forgetCallback(callback)
                 result = null
-                Log.d(TAG, "BinderC6776v.unregister swallowed callback=$callback device=${device.describe()}")
+                Log.d(TAG) { "BinderC6776v.unregister swallowed callback=$callback device=${device.describe()}" }
             }
             Log.d(TAG, "BinderC6776v callback hooks installed")
         }.onFailure { Log.w(TAG, "hook BinderC6776v callback methods skipped", it) }
@@ -321,7 +321,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                 if (!isOppoPod(device)) return@hookBefore
                 lastOppoDevice = device
                 result = null
-                Log.d(TAG, "BinderC6776v.$methodName swallowed device=${device.describe()}")
+                Log.d(TAG) { "BinderC6776v.$methodName swallowed device=${device.describe()}" }
                 requestBluetoothStatus(methodName)
                 after(device, methodName)
                 sendRealStatusDelayed(device, "$methodName-refresh", 350L)
@@ -373,7 +373,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                 if (!isOppoPod(device)) return@hookBefore
                 lastOppoDevice = device
                 result = null
-                Log.d(TAG, "BinderC6776v.$methodName swallowed value=$value device=${device.describe()}")
+                Log.d(TAG) { "BinderC6776v.$methodName swallowed value=$value device=${device.describe()}" }
                 requestBluetoothStatus("$methodName:$value")
                 after(device, "$methodName:$value")
                 sendRealStatusDelayed(device, "$methodName-refresh:$value", 350L)
@@ -389,7 +389,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                 if (!isOppoPod(device)) return@hookBefore
                 lastOppoDevice = device
                 result = null
-                Log.d(TAG, "BinderC6776v.changeAncMode swallowed mode=$mode device=${device.describe()}")
+                Log.d(TAG) { "BinderC6776v.changeAncMode swallowed mode=$mode device=${device.describe()}" }
                 mode?.let { sendOppoAnc(oppoAncFromMiuiMode(it)) }
                 sendRealStatus(device, "changeAncMode:$mode")
             }
@@ -404,7 +404,7 @@ class BluetoothUpstreamHeadsetHook : HookContext() {
                 if (!isOppoPod(device)) return@hookBefore
                 lastOppoDevice = device
                 result = null
-                Log.d(TAG, "BinderC6776v.changeAncLevel swallowed level=$level device=${device.describe()}")
+                Log.d(TAG) { "BinderC6776v.changeAncLevel swallowed level=$level device=${device.describe()}" }
                 level?.let { sendOppoAncLevel(it) }
                 sendRealStatus(device, "changeAncLevel:$level")
             }

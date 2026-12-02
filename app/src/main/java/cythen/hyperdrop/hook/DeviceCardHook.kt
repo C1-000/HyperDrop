@@ -48,6 +48,7 @@ object DeviceCardHook : HookContext() {
             )
         ) {
             val context = args[0] as Context
+            RfcommLogBridge.install(context, "systemui")
             val deviceInfo = callMethod(instance, "getDeviceInfo")
             val id = callMethod(deviceInfo, "getId") as String
             val deviceType = callMethod(deviceInfo, "getDeviceType") as String

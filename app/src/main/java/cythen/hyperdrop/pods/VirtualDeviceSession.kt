@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import cythen.hyperdrop.BuildConfig
 import cythen.hyperdrop.device.BatteryForm
 import cythen.hyperdrop.device.DeviceModels
@@ -13,6 +12,7 @@ import cythen.hyperdrop.device.DeviceRegistry
 import cythen.hyperdrop.device.SimulatedDevice
 import cythen.hyperdrop.device.protocol.GaiaCommandTable
 import cythen.hyperdrop.device.protocol.GaiaTransport
+import cythen.hyperdrop.hook.Log
 import cythen.hyperdrop.utils.miuiStrongToast.data.BatteryParams
 import cythen.hyperdrop.utils.miuiStrongToast.data.OppoPodsAction
 import cythen.hyperdrop.utils.miuiStrongToast.data.PodParams
@@ -32,6 +32,11 @@ import kotlin.math.min
  * UI: whoever owns `connectedDeviceAddress` handles the intent.
  */
 object VirtualDeviceSession {
+    init {
+        // Tag RFCOMM debug entries emitted by the simulated session for the debug page.
+        RfcommLog.setSource("app")
+    }
+
     private const val TAG = "HyperDrop-VirtualSession"
     private const val CONNECT_DELAY_MS = 450L
 
@@ -266,7 +271,7 @@ object VirtualDeviceSession {
 
     private fun logTx(packet: ByteArray) {
         val context = appContext ?: return
-        RfcommLog.i(context, "RFCOMM/TX", "v4 ${GaiaTransport.v4(packet).toHex()}")
+        RfcommLog.i(context, "RFCOMM/TX") { "v4 ${GaiaTransport.v4(packet).toHex()}" }
     }
 
     private fun setAncMode(uiStatus: Int) {

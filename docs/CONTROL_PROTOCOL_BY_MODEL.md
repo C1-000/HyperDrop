@@ -1,7 +1,7 @@
 # 各机型真实控制协议结论 —— 官方 app smali 一级证据
 
 > 回答的问题：在官方 app 中，**每款蓝牙 TWS 耳机日常真正在蓝牙上跑的控制协议是什么**？
-> 证据：对 `pudding\_work\ml_smali`（11,398 个 smali class，来自官方 APK `com.moondroplab.moondrop.moondrop_app`）的逐类反编译阅读。
+> 证据：对 `pudding\_work\ml_smali`（11,398 个 smali class，来自官方 APK `com.moondroplab.moondrop.moondrop_app`）的逐类反编译阅读；Dart 层用 blutter 反编译出带注解汇编（`_dart_re\out\asm\moondrop_app\`），见 §2.5 与 [RE_REPORT.md](../../docs/RE_REPORT.md) §3。
 
 ## 0. 一句话结论
 
@@ -15,9 +15,11 @@
 
 | 标记 | 含义 |
 |---|---|
-| 【一级】 | smali 字节码直接证明：具体方法名 + 行号 + const-string / 调用指令 |
+| 【一级】 | smali 字节码或 Dart 带注解汇编直接证明：具体方法名 + 行号 + const / 调用指令 |
 | 【推断】 | 基于一级证据的合理外推，未逐字节验证 |
 | 【二手】 | MiuixMoondrop / FxxkMoondrop / PuddingPods 等第三方实测记录，仅对照 |
+
+Dart AOT 未启用 `--obfuscate`（998 个 `package:` URI、方法名与源码路径可读），已用 blutter 反编译为带注解汇编（`_dart_re\out\asm\moondrop_app\`）；分析口径与复现步骤见 [RE_METHODOLOGY.md](../../docs/RE_METHODOLOGY.md)。下列 §2.5 是 Dart 层直接证据，其余 Dart 细节见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3。
 
 运行时日志 `_logs2\` 中有 GAIA 会话的受控设备只有 MOONDROP Pudding（`3B:75:4A:DB:15:40`，无 HCI snoop / btsnoop / pcap 抓包文件）；日志里另一个 MAC `8C:51:09:BE:A1:1C`（Mijia Audio Glasses 2 A11C）只出现在被动系统路由列表中，从未成为受控目标。因此"每款机型"的结论只能从 app 的分发逻辑推出，不能靠日志。
 
@@ -32,7 +34,7 @@
 - `handleConnectDeviceBT`(L1683) → `handleConnectDeviceBT$lambda$0`(L1724–2311)
 - L1969 `resolveBluetoothType(String,String)` → L1977 `new Device(name,address,bluetoothType)` → **L2036 `connectionRepository.connect(context,device)`**
 - 这个 `connectionRepository` 来自高通 `GaiaClientApplication`（`FlutterNative.smali` 初始化处无条件 `GaiaClientApplication.onCreate()`，L280–288）。
-- 唯一分支：`transportType`（`resolveBluetoothType` L5706）只有 `LOW_ENERGY`→BLE GATT（L5852）与 `CLASSIC`→RFCOMM SPP（L5860）二选一，**没有厂商/chipType 维度**。CLASSIC 时申请的前台服务标签 `qualcomm_rfcomm`（L2018）只是 transport 名。
+- 唯一分支：`transportType`（`resolveBluetoothType` L5706）只有 `LOW_ENERGY`→BLE GATT（L5852）与 `CLASSIC`→RFCOMM SPP（L5860）二选一，**没有厂商/chipType 维度**。这个 `transportType` 的源头是本地 Android 蓝牙设备类型（`BluetoothDevice.getType()`，见 §2.5），不是服务端机型表；CLASSIC 时申请的前台服务标签 `qualcomm_rfcomm`（L2018）只是 transport 名。
 - 关键容错的日志串（`_re\libapp.strings.txt`）：L7408 `connectDeviceBT: resolve chip type failed:`、L7410 **`connectDeviceBT: setChipType failed, continue connecting.`** —— chipType 设置失败也照样连 GAIA，进一步证明它不是连接的必要条件。
 
 → **结论**：所有 `connectDeviceBT` 都进入 GAIA 的 `ConnectionRepository.connect()`。Dart 层 `resolveChipTypeForConnection(uuid)`（`_re\libapp.strings.txt` L43472、L7456）解析出的 chipType 字符串，通过 `handleSetChipType`(L5200) 写入 `LeGattChipConfig.INSTANCE.setChipType(String)`(L5220–5224)，仅此而已。
@@ -69,6 +71,16 @@ GAIA vendor 常量（`QTILVendorIDs.smali`）：`QTIL_V1V2_VENDOR_ID=0xa`(L7)、
 
 【推断】某 device-model 对象的 `toString()` 序列化字段，既非协议栈判断也非 native UI 判断。功能差异靠运行时能力探测（`QTILFeature`、`handleGetIfFeatureExists` L2628）与 ANC V2/V3 区分。
 
+### 2.5 Dart 层：连接语义与 ANC 序号映射【一级，blutter 汇编】
+
+Dart 层只把语义意图交给 native，命令字节仍由 Qualcomm GAIA 栈拼装。三点直接证据：
+
+1. **transportType 来自本地蓝牙设备类型，不是服务端机型元数据**：源头是 `BluetoothDevice.getType()`（native `PairedDevicesFetcher.smali:345`，1=CLASSIC / 2=LOW_ENERGY / 3=DUAL），已连接设备按 GATT profile 22 判 LOW_ENERGY；native `FoundDevice.getBluetoothType().name()` 写入 `map["transportType"]`（`BluetoothConnectionHandler.smali:5514-5528`）。Dart `scanResultTransportType(map)`（`utils/home_device_utils.dart` 0x51635c）读 `map["transportType"]` → `BluetoothTransportType.normalize`（`common/BluetoothTransportType.dart` 0x4d1ae8）：`null`→`null`，`"LOW_ENERGY"`→LOW_ENERGY，其余一律 CLASSIC；`FlutterNative.connectDeviceBT`（`native/flutter_native.dart` 0x4d2b34）把 `{name,address,transportType}` 回传 native。它是运行时设备属性，缺省 CLASSIC；连接分派只看 transportType，与芯片平台无关。
+2. **ANC UI 序号是恒等映射到 wire**：`DeviceV3.dart`(0x7d2764) `_handleSetANCIndexEventV2` → `toStandardAncIndexV2`（`utils/device_utils.dart` 0x7d29b8，越界/负值归零）→ `Mock.standardAncIndexMapV2`（`common/Mock.dart` 0x7d11ec，实测 `[0,1,2,3,4,5]`）→ `FlutterNative.setAncV2Mode(wire)`。native 收到 mode 后只做 `0<=mode<6` 范围检查（§2.2）原样下发，所以 Dart 层的"序号→wire"是**恒等**的，模式名的含义放在 i18n 标签里（`generated/intl/messages_zh_CN.dart`：`anc_effect1`=基础降噪 / 2=抗风噪 / 3=自适应降噪 / 4=LIVE 降噪，`anc_set_close/tp/anc`=关闭/通透/降噪）。
+3. **ANC 排序可写回耳机**：`ANCPageV2.dart` 的 `SetANCSortEventV2` 把当前顺序 join 成字符串 → `FlutterNative.setAncV2SwitchConf` 写回耳机（native 命令 `00 1D 40 2A`）。默认 UI 列表顺序未从汇编钉死，可被用户改写；HyperDrop 现有真机表（关 0 / 自适应 1 / 通透 2 / 抗风 3 / 基础 4）仍是权威映射，不要仅凭恒等映射推翻。
+
+此外 `getDeviceFunc`（`net/http_utils.dart` 0x4d3a08）请求 `https://cdn-service.moondroplab.tech/api/v1/ota-config-app-resources/all`（query `version,appVersion`）——这是"机型→功能/资源路由"的服务端来源；`products_all.json` 不含该字段。响应体已按 110 款抓取（`_re_verify/model_routes.json`/`.tsv`）：返回 UI/资源路由清单（如 `/jieli/adaptiveancV2`、`/bluetrum/anc`），仅 4/110 有 anc 路由，但 Pudding/MIRAGE/Qualcomm 无 anc 路由也支持 ANC——**路由只是 UI/资源门控，不是命令路径**。ANC 命令路径由运行时 `GET_SUPPORTED_FEATURES` 的 feature 决定（`0x20`→ANC_V2、`0x8`→AudioCuration），不存在"机型→命令"静态表。细节见 §7 与 [RE_REPORT.md](../../docs/RE_REPORT.md) §3.3。
+
 ---
 
 ## 3. 三种私有通道的功能定位
@@ -104,7 +116,7 @@ GAIA vendor 常量（`QTILVendorIDs.smali`）：`QTIL_V1V2_VENDOR_ID=0xa`(L7)、
 
 | 功能层 | 承载协议 | 与 chipType 关系 |
 |---|---|---|
-| 连接 / 发现 | 高通 GAIA `ConnectionRepository`（BLE GATT 或 RFCOMM SPP，由 transportType 决定） | 无关 |
+| 连接 / 发现 | 高通 GAIA `ConnectionRepository`（BLE GATT 或 RFCOMM SPP，由运行时 `transportType` 决定） | 无关 |
 | ANC（V1/V2/AudioCuration） | GAIA `AudioCurationRepository` / `AncV2Plugin` | 无关 |
 | EQ | GAIA `musicProcessingRepository`（含 Airoha/Bluetrum 专用 set 命令） | 无关 |
 | 电量 / 设备信息 / 提示音 / 空间音频 / 灯光 / 触摸 / codec | GAIA qtil 各 Plugin/Repository | 无关；按 `QTILFeature` 能力探测 |
@@ -141,9 +153,9 @@ GAIA vendor 常量（`QTILVendorIDs.smali`）：`QTIL_V1V2_VENDOR_ID=0xa`(L7)、
 
 ## 6. 对 HyperDrop 的实际意义
 
-1. **现有 43 款 inferred 默认 `RFCOMM_GAIA` 的方向是对的**（控制层确实统一 GAIA）。真正要补的是**逐款的 transport（BLE vs SPP）与 ANC 命令路径（ANC_V2 vs AudioCuration）**，这需要实机探测。
-2. **设备识别应基于 UUID/能力探测，不是设备名 alias**：app 靠 `resolveChipTypeForConnection(uuid)` 判平台、靠 `QTILFeature` 能力探测判功能。HyperDrop 的 `DeviceModels.match` 按名字 `contains` 是根本差异。
-3. **实现 GAIA over BLE**：`connectDeviceBT` 的 `LOW_ENERGY` 分支是主流（多数机型 BLE），HyperDrop 目前只接通 RFCOMM，`PodTransport.BLE_GAIA` 枚举未落地——这是最大缺口。
+1. **现有 43 款 inferred 默认 `RFCOMM_GAIA` 的方向是对的**（控制层确实统一 GAIA）。真正要补的是**运行时 transport 判定（BLE vs SPP）的实现**与 **ANC 命令路径的运行时 feature 判定**；两者都不是静态机型表。
+2. **设备识别应基于 UUID/能力探测，不是设备名 alias**：app 靠 `resolveChipTypeForConnection(uuid)` 判平台、靠 `QTILFeature` 能力探测判功能，功能路由清单由服务端 `getDeviceFunc`（§2.5）下发（只做 UI/资源门控）。HyperDrop 的 `DeviceModels.match` 按名字 `contains` 是根本差异。Dart 已证实 transportType 来自本地设备类型（§2.5），因此连接分派应读取本次扫描/系统设备类型，缺省按 CLASSIC/SPP 兜底，静态 `DeviceModels.transports` 不能作为权威依据。
+3. **实现 GAIA over BLE**：是否 BLE 取决于运行时设备类型（`BluetoothDevice.getType()`/`transportType`），不存在"多数机型 BLE"的权威统计。HyperDrop 目前只接通 RFCOMM，`PodTransport.BLE_GAIA` 枚举未落地——这是最大缺口；取不到 transport 时按 SPP 兜底（与官方缺省一致）。
 4. **9ECA 定位要摆正**：它是 bluetrum 机型的**附加**日常控制通道（音源/EQ/MIC），不是 ANC 替代品；实现它可补齐这些机型的功能，但不要指望它控制 ANC。先用 UUID 扫描确认目标机型是否暴露 `9ECA…` 服务。
 5. **Airoha 封装**：若支持 The Garden，需处理 GATT payload 外层 `FF 01 00 00` 4 字节头（`wrapAirohaPayload`/`unwrapAirohaPayload`），私有 SPP 只留给 OTA。
 6. **OTA 通道仲裁**：沿用 `OWNER_QUALCOMM_RFCOMM`/`OWNER_JIELI_OTA_SPP` 与"OTA 前断 GAIA"逻辑，扩展 YieldPolicy。
@@ -152,7 +164,8 @@ GAIA vendor 常量（`QTILVendorIDs.smali`）：`QTIL_V1V2_VENDOR_ID=0xa`(L7)、
 
 ## 7. 诚实边界
 
-- **单一编译产物**：本文只证明**这一份 APK** 内 GAIA 是跨芯片统一控制层，不能外推到所有官方 app 版本或所有耳机型号。
+- **单一编译产物**：本文只证明**这一份 APK**（SHA256 `04756B49…D2D5`，v2.25.0c）内 GAIA 是跨芯片统一控制层，不能外推到所有官方 app 版本或所有耳机型号。
+- **Dart 是汇编非源码**：§2.5 的结论来自 blutter 反编译的带注解汇编（`_dart_re\out\asm`），方法名/字符串可直接读，但业务逻辑仍需从指令还原；未穷尽 Dart 全部控制流。
 - **无逐款实机**：除 Pudding（本链路日志）与二手上游的 4 款外，其余机型未逐款抓包验证；"架构推断"不等于"实测确认"。
 - **9ECA 物理并存**：代码层看不到互斥逻辑，但实际 BLE 连接数限制下能否与 GAIA 真并存，需实机验证。
 - **"音乐/游戏模式"非 GAIA**：二手记录显示布丁四击切换模式时 btsnoop 窗口内 GAIA 零帧——这是**固件内部状态**，无 app 侧通道，属功能层面例外，不是机型控制协议例外。
@@ -177,4 +190,5 @@ GAIA vendor 常量（`QTILVendorIDs.smali`）：`QTIL_V1V2_VENDOR_ID=0xa`(L7)、
   - `core\requests\qtil\SetAirohaPeqRequest.smali`（L735-799）、`SetBluetrumBandGainRequest.smali`（L1928-2107）
   - `core\gaia\data\qtil\data\QTILVendorIDs.smali`（L7/L9）
 - `_logs2\modules_2026-11-15T15_52_31.720557.log` L13746 起：Pudding GAIA over RFCOMM 实机 trace
+- Dart 层：`_dart_re\out\asm\moondrop_app\{pages\device\DeviceV3.dart,common\Mock.dart,utils\device_utils.dart,utils\home_device_utils.dart,common\BluetoothTransportType.dart,native\flutter_native.dart,net\http_utils.dart,generated\intl\messages_zh_CN.dart}.asm`（含源码路径与行号注解，见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3）
 - 二手：`pudding\research\refs\MiuixMoondrop\MiuixMoondrop\{CHANGELOG.md,ADAPTATION.md,PROTOCOL.md}`
