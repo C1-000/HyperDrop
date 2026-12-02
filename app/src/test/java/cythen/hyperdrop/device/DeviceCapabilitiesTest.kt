@@ -6,6 +6,7 @@ import cythen.hyperdrop.device.DeviceCapabilities
 import cythen.hyperdrop.device.DeviceRegistry
 import cythen.hyperdrop.device.PuddingProfile
 import cythen.hyperdrop.device.StandardBluetoothProfile
+import cythen.hyperdrop.device.protocol.AncPathKind
 import cythen.hyperdrop.pods.NoiseControlMode
 import cythen.hyperdrop.pods.isNoiseCancellation
 import org.junit.Assert.assertEquals
@@ -659,6 +660,63 @@ class DeviceCapabilitiesTest {
             DeviceRegistry.clearSupportedFeatures(name)
             assertTrue(DeviceRegistry.detectDeviceCapabilities(name).gainSupported)
             assertNull(DeviceRegistry.supportedFeaturesFor(name))
+        } finally {
+            DeviceRegistry.clearObservedFeatures(name)
+        }
+    }
+
+    @Test
+    fun `the reported feature list chooses the ANC gate, not the declared model path`() {
+        val declared = AncPathKind.ANC_V2
+
+        // A model declared ANC_V2 but reporting only AUDIO_CURATION is gated by 0x08.
+        assertEquals(
+            AncPathKind.AUDIO_CURATION.feature,
+            DeviceRegistry.resolveAncFeatureId(snapshotOf(listOf(CapabilityProfile.F_BASIC, 0x08)), declared),
+        )
+        assertEquals(
+            AncPathKind.ANC_V1.feature,
+            DeviceRegistry.resolveAncFeatureId(snapshotOf(listOf(CapabilityProfile.F_BASIC, 0x02)), declared),
+        )
+        assertEquals(
+            AncPathKind.ANC_V2.feature,
+            DeviceRegistry.resolveAncFeatureId(
+                snapshotOf(listOf(CapabilityProfile.F_BASIC, 0x02, 0x20)),
+                AncPathKind.AUDIO_CURATION,
+            ),
+        )
+        // No ANC feature reported: the resolver falls back to the declared path, which is
+        // itself unreported and therefore gated off — no reported plugin means no ANC.
+        assertEquals(
+            declared.feature,
+            DeviceRegistry.resolveAncFeatureId(snapshotOf(listOf(CapabilityProfile.F_BASIC)), declared),
+        )
+    }
+
+    @Test
+    fun `the runtime ANC feature is what gates adaptive support in the capability view`() {
+        val name = "MOONDROP PUDDING runtime anc gate test"
+        try {
+            // PUDDING declares ANC_V2; the device reports only AUDIO_CURATION (0x08) and no 0x20.
+            DeviceRegistry.recordSupportedFeatures(
+                name,
+                snapshotOf(listOf(CapabilityProfile.F_BASIC, 0x08)),
+            )
+            val caps = DeviceRegistry.detectDeviceCapabilities(name)
+            // Only AUDIO_CURATION (0x08) is reported: the runtime gate uses 0x08 instead of
+            // the declared 0x20, so ANC stays open. The ANC command path follows the same
+            // reported feature (see AncPathSelectorTest), so gate and bytes use one authority.
+            assertTrue(caps.adaptiveSupported)
+            assertTrue(caps.ancModes.isNotEmpty())
+
+            // Report neither ANC feature: no plugin means no ANC capability.
+            DeviceRegistry.recordSupportedFeatures(
+                name,
+                snapshotOf(listOf(CapabilityProfile.F_BASIC)),
+            )
+            val noAnc = DeviceRegistry.detectDeviceCapabilities(name)
+            assertFalse(noAnc.adaptiveSupported)
+            assertTrue(noAnc.ancModes.isEmpty())
         } finally {
             DeviceRegistry.clearObservedFeatures(name)
         }

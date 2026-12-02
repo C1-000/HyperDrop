@@ -34,7 +34,11 @@ import cythen.hyperdrop.device.protocol.GaiaCommandTable
 import cythen.hyperdrop.device.protocol.GaiaPacket
 import cythen.hyperdrop.device.protocol.GaiaReport
 import cythen.hyperdrop.device.protocol.GaiaTransport
+import cythen.hyperdrop.device.protocol.AncPathKind
+import cythen.hyperdrop.device.protocol.AncPathSelector
+import cythen.hyperdrop.device.protocol.GenericGaiaCommandTable
 import cythen.hyperdrop.device.protocol.QtilFeature
+import cythen.hyperdrop.device.protocol.RuntimeAncCommandTable
 import cythen.hyperdrop.pods.gaia.GaiaHandshake
 import cythen.hyperdrop.pods.gaia.GaiaHandshakeRunner
 import cythen.hyperdrop.utils.MediaControl
@@ -720,15 +724,23 @@ class DeviceSession {
         ConfigManager.refreshFromPrefs(mPrefs)
         Log.d(TAG, "Adaptive support initial: ${currentCapabilities().adaptiveSupported}")
         Log.d(TAG, "RFCOMM UUID: ${commandTable().sppUuid}")
-        // How the device was recognised, and why it is driven over classic Bluetooth: the
-        // official app decides BLE against classic in its own settings (transportType),
-        // which is not readable here, and its GAIA-over-BLE path is not implemented.
+        // transportType in the official app is not a server-side per-model table: it comes
+        // from the local Bluetooth stack (BluetoothDevice.getType(), 1=CLASSIC/2=LE/3=DUAL)
+        // and is passed from Dart back into native. GAIA-over-BLE is not implemented in this
+        // build, so the actual link is always SPP; log the detected local type for accuracy.
         val profile = DeviceRegistry.profileFor(cachedDeviceName)
+        val localTransport = when (device.type) {
+            android.bluetooth.BluetoothDevice.DEVICE_TYPE_LE -> "LOW_ENERGY"
+            android.bluetooth.BluetoothDevice.DEVICE_TYPE_DUAL -> "DUAL"
+            else -> "CLASSIC"
+        }
         RfcommLog.i(
             mContext,
             TAG,
-            "identify: name='$cachedDeviceName' address=${device.address} bluetoothType=${device.type} " +
-                "model=${profile.id} verified=${profile.verified} transport=CLASSIC (BLE GAIA not implemented)",
+            "identify: name='$cachedDeviceName' address=${device.address} " +
+                "bluetoothType=${device.type}($localTransport) " +
+                "model=${profile.id} verified=${profile.verified} " +
+                "officialTransport=$localTransport link=CLASSIC (GAIA over BLE not implemented)",
         )
 
         if (!receiverRegistered) {
@@ -1586,8 +1598,32 @@ class DeviceSession {
     private fun deviceName(): String =
         if (::mDevice.isInitialized) mDevice.name ?: cachedDeviceName else cachedDeviceName
 
-    private fun commandTable(): GaiaCommandTable =
-        DeviceRegistry.profileFor(deviceName()).commandTable
+    /**
+     * Command table for the current connection.
+     *
+     * The ANC command family follows the feature list reported by the opening sequence —
+     * the same authority the capability gate uses — while every other command family keeps
+     * the model's real-device-verified table. For a verified model whose reported features
+     * match its declaration (PUDDING: 0x20 / ANC_V2) this returns the original table byte for
+     * byte; only a device that reports a different ANC family is redirected.
+     */
+    private fun commandTable(): GaiaCommandTable {
+        val name = deviceName()
+        val profile = DeviceRegistry.profileFor(name)
+        val table = profile.commandTable
+        val snapshot = DeviceRegistry.supportedFeaturesFor(name) ?: return table
+        val declared = profile.controlProfile.ancPath
+        val selected = AncPathSelector.select(snapshot, declared)
+        if (selected == declared) return table
+        val ancDelegate = GenericGaiaCommandTable(
+            ancPathKind = selected,
+            ancSetMap = profile.controlProfile.ancSetMap,
+            ancGetMap = profile.controlProfile.ancGetMap,
+            gainMap = profile.controlProfile.gainMap,
+        )
+        RfcommLog.d(mContext, TAG, "ANC command family follows reported feature: $declared -> $selected")
+        return RuntimeAncCommandTable(table, ancDelegate, selected)
+    }
 
     private fun currentCapabilities(): cythen.hyperdrop.device.DeviceCapabilities {
         return cythen.hyperdrop.device.DeviceRegistry.detectDeviceCapabilities(
@@ -1667,7 +1703,17 @@ class DeviceSession {
         val reason = if (immediateReconnect) "status query" else null
         val snapshot = DeviceRegistry.supportedFeaturesFor(deviceName())
         val allowed = { feature: QtilFeature -> FeatureGate.queryAllowed(snapshot, feature) }
-        sendPacketSafe(frame(table.queryNoiseMode), reason)
+        // ANC follows the runtime family; query only when that family is usable, so a
+        // device that reported no ANC plugin never receives an ANC GET (same as the
+        // official app, which starts no ANC plugin at all).
+        val ancFeature = when (val ancPath = table.ancPath) {
+            AncPathKind.ANC_V2 -> QtilFeature.ANC_V2
+            AncPathKind.ANC_V1 -> QtilFeature.ANC
+            AncPathKind.AUDIO_CURATION -> QtilFeature.AUDIO_CURATION
+        }
+        if (allowed(ancFeature)) {
+            sendPacketSafe(frame(table.queryNoiseMode), reason)
+        }
         delay(100)
         if (snapshot == null) {
             // Feature discovery first so observation can open capabilities before the UI reads them.

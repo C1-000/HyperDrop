@@ -1,5 +1,9 @@
 # 官方 App 逆向分析 —— 全量复核与潜在错误审计
 
+> ⚠️ **历史快照**：本文是旧副本，已停止维护。权威版本（含 Dart 反编译更新）在仓库根 [`HyperDrop/docs/PROTOCOL_ANALYSIS_AUDIT.md`](../../HyperDrop/docs/PROTOCOL_ANALYSIS_AUDIT.md)；文档总索引见 [`docs/README.md`](../../docs/README.md)。
+>
+> **更正提示**：`transportType` 来自本地蓝牙设备类型（非服务端机型元数据）、`getDeviceFunc` 返回的是 UI/资源路由清单（非命令表，已按 110 款抓取）、ANC 命令路径由运行时 feature 决定——均以权威版本为准。
+
 > 复核原则：所有判定都回到一级证据（官方 APK 反编译产物、官方服务端返回、本机实机日志），不采信二手文档（`MiuixMoondrop/PROTOCOL.md` 等）作为事实来源。
 > 适用 APK：`SHA256=04756B49ACFEA523758D86101C96C1824B7B209AE3A8836C07837088E795D2D5`（包名 `com.moondroplab.moondrop.moondrop_app`）。
 

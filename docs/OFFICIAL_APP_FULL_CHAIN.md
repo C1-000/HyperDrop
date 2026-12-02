@@ -1,5 +1,9 @@
 # 官方 Moondrop Link app 与耳机通信全链路逆向报告
 
+> ⚠️ **历史快照**：本文是旧副本，已停止维护。权威版本（含 Dart 反编译更新）在仓库根 [`docs/OFFICIAL_APP_FULL_CHAIN.md`](../../docs/OFFICIAL_APP_FULL_CHAIN.md)；文档总索引见 [`docs/README.md`](../../docs/README.md)。
+>
+> **更正提示**：`transportType` 来自本地蓝牙设备类型（非服务端机型元数据）、`getDeviceFunc` 返回的是 UI/资源路由清单（非命令表，已按 110 款抓取）、ANC 命令路径由运行时 feature 决定——均以权威版本为准。
+
 > 回答的问题：官方 app 从**发现设备 → 选择传输 → 建立连接 → 协商 GAIA 版本 → 查询能力 → 激活功能 → 下发控制**，每一步在代码和字节上到底做了什么；HyperDrop 与之差在哪里。
 > 分析对象：`moondrop link.apk`（111,071,316 B，SHA256 `04756B49ACFEA523758D86101C96C1824B7B209AE3A8836C07837088E795D2D5`），包名 `com.moondroplab.moondrop.moondrop_app`，Flutter（Dart AOT）+ 原生（Qualcomm GAIA client 与各芯片私有 SDK）。
 > 配套文档：[OFFICIAL_APP_PROTOCOL_REVERSE.md](OFFICIAL_APP_PROTOCOL_REVERSE.md)（平台总览）、[CONTROL_PROTOCOL_BY_MODEL.md](CONTROL_PROTOCOL_BY_MODEL.md)（各机型控制协议）、[PROTOCOL_ANALYSIS_AUDIT.md](PROTOCOL_ANALYSIS_AUDIT.md)（HyperDrop 协议审计）。本文只写通信链路，不重复平台总览。
@@ -414,9 +418,10 @@ BLE 没有额外帧头（`GaiaFormatter$LeGatt` 直接透传 payload）。Airoha
 | 重连 | 单次请求内最多重试 2 次、间隔 400 ms；断线后由 `ReconnectionDelegate` 重连 | 前两次间隔 400 ms，之后仍是 120 s | 缩短瞬断后的恢复时间，其余保持原样 |
 | 能力快照的传递 | 同一进程 | 蓝牙进程把快照放在连接状态广播里发给 app 进程；MIUI 蓝牙、妙享面板所在进程仍用静态档案 | 各进程的 `DeviceRegistry` 互不相通 |
 | 手动刷新状态 | 随时可查 | 握手进行中跳过，握手结束时会自动查一遍 | 避免与握手交错 |
+| ANC 命令族 | 按上报的 feature 建对应插件 | 能力门控与查询/设置/应答解析都改用本次连接上报的 feature 选族：`0x20` → ANC_V2（`00 1D 40`），`0x02` → ANC_V1（`00 1D 04`），`0x08` → AUDIO_CURATION（`00 1D 10`）；多个同时上报时按实机验证的 `ancPathFrom` 优先级 AUDIO_CURATION (`0x08`) > ANC_V2 (`0x20`) > ANC_V1 (`0x02`)；PUDDING 实机报 `0x20`，字节不变 | 消除"门控按 feature、命令按机型档案"两套权威造成的潜在不一致 |
 | ANC 模式与增益的线值映射 | Dart 决定，不可读 | 保留各机型现有映射 | 无法证实官方映射 |
 
-能力判定顺序：静态档案 → 运行时观察（只开不关）→ 本次连接的快照作为上限（没上报或被拒绝的 feature 关闭对应能力）→ 用户的手动开关（最后生效，优先级最高）。头部追踪和 ANC 实现方式没有对应的 feature，不做限制。
+能力判定顺序：静态档案 → 运行时观察（只开不关）→ 本次连接的快照作为上限（没上报或被拒绝的 feature 关闭对应能力）→ 用户的手动开关（最后生效，优先级最高）。头部追踪和 ANC 实现方式没有对应的 feature，不做限制。ANC 的查询/设置命令族与能力门控共用同一个运行时 feature 选择（`AncPathSelector`），只有对应 feature 可用时才下发相应查询。
 
 ## 10. 未证实清单
 

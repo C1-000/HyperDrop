@@ -1,5 +1,9 @@
 # 各机型真实控制协议结论 —— 官方 app smali 一级证据
 
+> ⚠️ **历史快照**：本文是旧副本，已停止维护。权威版本（含 Dart 反编译更新）在仓库根 [`HyperDrop/docs/CONTROL_PROTOCOL_BY_MODEL.md`](../../HyperDrop/docs/CONTROL_PROTOCOL_BY_MODEL.md)；文档总索引见 [`docs/README.md`](../../docs/README.md)。
+>
+> **更正提示**：`transportType` 来自本地蓝牙设备类型（非服务端机型元数据）、`getDeviceFunc` 返回的是 UI/资源路由清单（非命令表，已按 110 款抓取）、ANC 命令路径由运行时 feature 决定——均以权威版本为准。
+
 > 回答的问题：在官方 app 中，**每款蓝牙 TWS 耳机日常真正在蓝牙上跑的控制协议是什么**？
 > 证据：对 `pudding\_work\ml_smali`（11,398 个 smali class，来自官方 APK `com.moondroplab.moondrop.moondrop_app`）的逐类反编译阅读。
 

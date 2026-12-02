@@ -2,6 +2,8 @@ package cythen.hyperdrop.device
 
 import cythen.hyperdrop.config.ConfigManager
 import cythen.hyperdrop.device.CapabilityProfile.Companion.OBSERVATION_RULES
+import cythen.hyperdrop.device.protocol.AncPathKind
+import cythen.hyperdrop.device.protocol.AncPathSelector
 import cythen.hyperdrop.pods.AncImplementation
 
 /**
@@ -13,15 +15,18 @@ import cythen.hyperdrop.pods.AncImplementation
  * anything else falls back to [StandardBluetoothProfile], which claims no capabilities.
  *
  * Runtime observation (GET_SUPPORTED_FEATURES) may OPEN capabilities that the factory
- * declaration left closed, but never closes a declared one — the declaration is
- * authoritative on conflict. See [resolveCapabilities]. Observations are cached per
- * device name so the UI reflects them even before the next query cycle.
+ * declaration left closed, but never closes a declared one — see [resolveCapabilities].
+ * Observations are cached per device name so the UI reflects them even before the next
+ * query cycle. The declaration is a hint, not authority: the official app does not keep a
+ * per-model command table, it builds plugins only for the features the earbud reports.
  *
- * On top of that, the opening sequence of the latest connection (negotiate, feature
- * list, notification registration) yields a [FeatureSnapshot] that works as a ceiling:
- * the official app only drives a feature the earbud reported and whose registration
- * succeeded, so a capability whose feature is missing or refused is closed. See
- * [FeatureGate]. The user's per-feature overrides are always applied last.
+ * The opening sequence of the latest connection (negotiate, feature list, notification
+ * registration) yields a [FeatureSnapshot] that works as a ceiling: the official app only
+ * drives a feature the earbud reported and whose registration succeeded, so a capability
+ * whose feature is missing or refused is closed. See [FeatureGate]. Which ANC GAIA feature
+ * is used for that gate is itself chosen at runtime from the snapshot (see
+ * [resolveAncFeatureId]), not from the model's declared path. The user's per-feature
+ * overrides are always applied last.
  *
  * Adding a MOONDROP model = one entry in [DeviceModels.models]. No change needed in
  * pods/, hook/ or ui/.
@@ -135,6 +140,20 @@ object DeviceRegistry {
     }
 
     /**
+     * Which ANC feature the reported feature list actually exposes.
+     *
+     * The official app never reads a per-model ANC path table: it builds a plugin for each
+     * reported QTIL feature, so the feature list of this connection is the authority. The
+     * tie-break when several ANC features are reported follows the real-device-verified
+     * ancPathFrom priority in docs/HEADSET_CONNECTION_REFERENCE.md: AUDIO_CURATION (0x08)
+     * > ANC_V2 (0x20) > ANC_V1 (0x02); if none is reported, fall back to the declared path
+     * — which, being unreported, is gated off, matching the official app (no reported ANC
+     * plugin means no ANC capability).
+     */
+    internal fun resolveAncFeatureId(snapshot: FeatureSnapshot, declaredPath: AncPathKind): Int =
+        AncPathSelector.select(snapshot, declaredPath).feature
+
+    /**
      * Capabilities for [deviceName]: factory declaration + runtime observation, limited
      * by the latest opening-sequence snapshot when there is one, + the per-feature user
      * overrides applied on top (they always win).
@@ -164,7 +183,8 @@ object DeviceRegistry {
         // The official app only starts a plugin for a reported, successfully registered
         // feature; mirror that as a ceiling before the user's overrides are applied.
         val gated = if (snapshot != null) {
-            FeatureGate.apply(withCodecs, snapshot, profile.controlProfile.ancPath.feature)
+            val ancFeatureId = resolveAncFeatureId(snapshot, profile.controlProfile.ancPath)
+            FeatureGate.apply(withCodecs, snapshot, ancFeatureId)
         } else {
             withCodecs
         }

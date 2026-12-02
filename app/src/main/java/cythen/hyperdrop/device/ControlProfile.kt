@@ -15,9 +15,11 @@ import cythen.hyperdrop.device.protocol.PuddingCommandTable
  * change ANC path without duplicating its whole capability declaration. Models with an
  * identical mapping share one instance; [key] is the stable identity for that sharing.
  *
- * [probeOnConnect] marks the layer-2 fallback: issue GET_SUPPORTED_FEATURES (the
- * getDeviceFunc-style discovery) so observation can open capabilities before the session
- * degrades to the conservative command set carried by [table].
+ * [probeOnConnect] marks the layer-2 fallback: open the GAIA discovery sequence
+ * (GET_SUPPORTED_FEATURES + REGISTER_NOTIFICATION, in `GaiaHandshake`) so observation can
+ * open capabilities before the session degrades to the conservative command set carried by
+ * [table]. This is GAIA feature discovery, not the cloud `getDeviceFunc` HTTP call, which
+ * in the official app only returns a UI/resource route list.
  */
 data class ControlProfile(
     val key: String,

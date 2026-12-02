@@ -11,8 +11,10 @@ import cythen.hyperdrop.device.protocol.QtilFeature
  * It never opens anything — opening is the job of the runtime observation rules — and the
  * user's per-feature overrides are applied after it, so a forced capability still wins.
  *
- * Head tracking and the ANC implementation are not gated: the official app keeps them in
- * Dart, which cannot be read here.
+ * Head tracking and the ANC implementation are not gated here: the official app derives
+ * the ANC implementation from the reported feature list (see
+ * [DeviceRegistry.resolveAncFeatureId]), while head tracking is a UI-level choice with no
+ * separate GAIA feature to gate.
  */
 internal object FeatureGate {
 
