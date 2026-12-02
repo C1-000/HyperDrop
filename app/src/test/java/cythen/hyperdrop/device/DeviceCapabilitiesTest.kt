@@ -6,6 +6,7 @@ import cythen.hyperdrop.device.DeviceCapabilities
 import cythen.hyperdrop.device.DeviceRegistry
 import cythen.hyperdrop.device.PuddingProfile
 import cythen.hyperdrop.device.StandardBluetoothProfile
+import cythen.hyperdrop.device.protocol.AncPathKind
 import cythen.hyperdrop.pods.NoiseControlMode
 import cythen.hyperdrop.pods.isNoiseCancellation
 import org.junit.Assert.assertEquals
@@ -587,5 +588,199 @@ class DeviceCapabilitiesTest {
         val r = table.parse(byteArrayOf(0, 0x1D, 0x1B, 0x01, 0x00, 72))
         assertTrue(r is cythen.hyperdrop.device.protocol.GaiaReport.Battery)
         assertEquals(72, (r as cythen.hyperdrop.device.protocol.GaiaReport.Battery).left)
+    }
+
+    // ---- Opening-sequence snapshot (official replica chain) ---------------------------
+
+    /** [reported] ids (version 1 each); registrations are REGISTERED unless in [failed]. */
+    private fun snapshotOf(
+        reported: List<Int>,
+        failed: Set<Int> = emptySet(),
+        registrationSupported: Boolean = true,
+    ): FeatureSnapshot {
+        val registration = reported.filter { it != CapabilityProfile.F_BASIC }.associateWith { id ->
+            when {
+                !registrationSupported -> FeatureRegistration.UNKNOWN
+                id in failed -> FeatureRegistration.FAILED
+                else -> FeatureRegistration.REGISTERED
+            }
+        }
+        return FeatureSnapshot(
+            features = linkedMapOf(*reported.map { it to 1 }.toTypedArray()),
+            registration = registration,
+            registrationSupported = registrationSupported,
+        )
+    }
+
+    @Test
+    fun `a snapshot closes the capabilities of unreported or refused features only`() {
+        val snapshot = snapshotOf(
+            reported = listOf(
+                CapabilityProfile.F_BASIC,
+                CapabilityProfile.F_ANC_V2,
+                CapabilityProfile.F_DAC_GAIN,
+                CapabilityProfile.F_CODEC_TYPE,
+            ),
+        )
+
+        val gated = FeatureGate.apply(
+            DeviceModels.puddingCaps.toCapabilities(),
+            snapshot,
+            ancFeatureId = CapabilityProfile.F_ANC_V2,
+        )
+
+        // Reported and registered: the declaration stands.
+        assertTrue(gated.adaptiveSupported)
+        assertEquals(3, gated.ancModes.size)
+        assertTrue(gated.gainSupported)
+        assertTrue(gated.lhdcSupported)
+        // CODEC_TYPE is reported, but the gate never opens an undeclared codec.
+        assertFalse(gated.lc3Supported)
+        // Not reported: closed, exactly like a plugin the official app never starts.
+        assertFalse(gated.ledSupported)
+        assertFalse(gated.promptToneSupported)
+        assertFalse(gated.promptVolumeSupported)
+        assertFalse(gated.dualConnectionSupported)
+        assertEquals(BatteryForm.NONE, gated.batteryForm)
+        assertFalse(gated.spatialAudioSupported)
+    }
+
+    @Test
+    fun `a refused registration closes its feature like an unreported one`() {
+        val refused = snapshotOf(
+            reported = listOf(CapabilityProfile.F_BASIC, CapabilityProfile.F_ANC_V2, CapabilityProfile.F_LED),
+            failed = setOf(CapabilityProfile.F_ANC_V2),
+        )
+
+        val gated = FeatureGate.apply(DeviceModels.puddingCaps.toCapabilities(), refused, CapabilityProfile.F_ANC_V2)
+
+        assertFalse(gated.adaptiveSupported)
+        assertTrue(gated.ancModes.isEmpty())
+        assertTrue(gated.ledSupported)
+        // The same rule decides whether a status query may be sent.
+        assertFalse(FeatureGate.queryAllowed(refused, cythen.hyperdrop.device.protocol.QtilFeature.ANC_V2))
+        assertTrue(FeatureGate.queryAllowed(refused, cythen.hyperdrop.device.protocol.QtilFeature.LED))
+    }
+
+    @Test
+    fun `without any registration answer the reported list alone decides`() {
+        val listOnly = snapshotOf(
+            reported = listOf(CapabilityProfile.F_BASIC, CapabilityProfile.F_ANC_V2, CapabilityProfile.F_BATTERY),
+            registrationSupported = false,
+        )
+        assertEquals(FeatureRegistration.UNKNOWN, listOnly.registration[CapabilityProfile.F_ANC_V2])
+
+        val gated = FeatureGate.apply(DeviceModels.puddingCaps.toCapabilities(), listOnly, CapabilityProfile.F_ANC_V2)
+
+        assertTrue(gated.adaptiveSupported)
+        assertEquals(BatteryForm.TWS_THREE_WAY, gated.batteryForm)
+        assertFalse(gated.gainSupported)
+        assertTrue(FeatureGate.queryAllowed(listOnly, cythen.hyperdrop.device.protocol.QtilFeature.BATTERY))
+        // No snapshot at all (the opening sequence failed): every query is allowed, as before.
+        assertTrue(
+            FeatureGate.queryAllowed(
+                null,
+                cythen.hyperdrop.device.protocol.QtilFeature.ONEBRINGTWO,
+            ),
+        )
+    }
+
+    @Test
+    fun `the snapshot replaces earlier observations and the user override still wins`() {
+        val name = "MOONDROP snapshot gate test"
+        try {
+            // The legacy page walker once saw DAC_GAIN and LED.
+            DeviceRegistry.recordObservedFeatures(
+                name,
+                setOf(CapabilityProfile.F_DAC_GAIN, CapabilityProfile.F_LED),
+            )
+            val observed = DeviceRegistry.detectDeviceCapabilities(name)
+            assertTrue(observed.gainSupported)
+            assertTrue(observed.ledSupported)
+
+            // The opening sequence of the next connection reports LED only.
+            DeviceRegistry.recordSupportedFeatures(
+                name,
+                snapshotOf(listOf(CapabilityProfile.F_BASIC, CapabilityProfile.F_LED)),
+            )
+            val snapshotView = DeviceRegistry.detectDeviceCapabilities(name)
+            assertFalse(snapshotView.gainSupported)
+            assertTrue(snapshotView.ledSupported)
+
+            // Every connection replaces the snapshot of the previous one.
+            DeviceRegistry.recordSupportedFeatures(name, snapshotOf(listOf(CapabilityProfile.F_BASIC)))
+            assertFalse(DeviceRegistry.detectDeviceCapabilities(name).ledSupported)
+
+            // The per-feature user overrides are applied after the gate.
+            val forced = DeviceRegistry.detectDeviceCapabilities(
+                name,
+                adaptiveOverride = ConfigManager.CAPABILITY_OVERRIDE_FORCE_ENABLED,
+            )
+            assertTrue(forced.adaptiveSupported)
+
+            // Without a snapshot the union of earlier observations is used again.
+            DeviceRegistry.clearSupportedFeatures(name)
+            assertTrue(DeviceRegistry.detectDeviceCapabilities(name).gainSupported)
+            assertNull(DeviceRegistry.supportedFeaturesFor(name))
+        } finally {
+            DeviceRegistry.clearObservedFeatures(name)
+        }
+    }
+
+    @Test
+    fun `the reported feature list chooses the ANC gate, not the declared model path`() {
+        val declared = AncPathKind.ANC_V2
+
+        // A model declared ANC_V2 but reporting only AUDIO_CURATION is gated by 0x08.
+        assertEquals(
+            AncPathKind.AUDIO_CURATION.feature,
+            DeviceRegistry.resolveAncFeatureId(snapshotOf(listOf(CapabilityProfile.F_BASIC, 0x08)), declared),
+        )
+        assertEquals(
+            AncPathKind.ANC_V1.feature,
+            DeviceRegistry.resolveAncFeatureId(snapshotOf(listOf(CapabilityProfile.F_BASIC, 0x02)), declared),
+        )
+        assertEquals(
+            AncPathKind.ANC_V2.feature,
+            DeviceRegistry.resolveAncFeatureId(
+                snapshotOf(listOf(CapabilityProfile.F_BASIC, 0x02, 0x20)),
+                AncPathKind.AUDIO_CURATION,
+            ),
+        )
+        // No ANC feature reported: the resolver falls back to the declared path, which is
+        // itself unreported and therefore gated off — no reported plugin means no ANC.
+        assertEquals(
+            declared.feature,
+            DeviceRegistry.resolveAncFeatureId(snapshotOf(listOf(CapabilityProfile.F_BASIC)), declared),
+        )
+    }
+
+    @Test
+    fun `the runtime ANC feature is what gates adaptive support in the capability view`() {
+        val name = "MOONDROP PUDDING runtime anc gate test"
+        try {
+            // PUDDING declares ANC_V2; the device reports only AUDIO_CURATION (0x08) and no 0x20.
+            DeviceRegistry.recordSupportedFeatures(
+                name,
+                snapshotOf(listOf(CapabilityProfile.F_BASIC, 0x08)),
+            )
+            val caps = DeviceRegistry.detectDeviceCapabilities(name)
+            // Only AUDIO_CURATION (0x08) is reported: the runtime gate uses 0x08 instead of
+            // the declared 0x20, so ANC stays open. The ANC command path follows the same
+            // reported feature (see AncPathSelectorTest), so gate and bytes use one authority.
+            assertTrue(caps.adaptiveSupported)
+            assertTrue(caps.ancModes.isNotEmpty())
+
+            // Report neither ANC feature: no plugin means no ANC capability.
+            DeviceRegistry.recordSupportedFeatures(
+                name,
+                snapshotOf(listOf(CapabilityProfile.F_BASIC)),
+            )
+            val noAnc = DeviceRegistry.detectDeviceCapabilities(name)
+            assertFalse(noAnc.adaptiveSupported)
+            assertTrue(noAnc.ancModes.isEmpty())
+        } finally {
+            DeviceRegistry.clearObservedFeatures(name)
+        }
     }
 }

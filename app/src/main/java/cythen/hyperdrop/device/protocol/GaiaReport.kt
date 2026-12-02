@@ -17,10 +17,10 @@ sealed interface GaiaReport {
 
     data class LedEnabled(val enabled: Boolean) : GaiaReport
 
-    /** Spatial audio on/off report (feature 0x18). */
+    /** Spatial audio on/off report (QTIL feature 0x12 SPATIAL_AUDIO). */
     data class SpatialAudio(val enabled: Boolean) : GaiaReport
 
-    /** Head-tracking on/off report (feature 0x18). */
+    /** Head-tracking on/off report (QTIL feature 0x12 SPATIAL_AUDIO). */
     data class HeadTracking(val enabled: Boolean) : GaiaReport
 
     /** Voice-prompt configuration ([enabled], [volume] 0..100, [index]). */
@@ -39,17 +39,35 @@ sealed interface GaiaReport {
     data class DualConnection(val enabled: Boolean) : GaiaReport
 
     /**
-     * Feature ids reported by GET_SUPPORTED_FEATURES, decoded from (featureId, version)
-     * byte pairs — NOT from a bitmask. [hasMore] mirrors the device's "more pages" flag;
+     * One page of GET_SUPPORTED_FEATURES, decoded from (featureId, version) byte
+     * pairs — NOT from a bitmask. [hasMore] mirrors the device's "more pages" flag;
      * when true the session issues GET_SUPPORTED_FEATURES_NEXT to accumulate the rest.
+     * [versions] keeps the version byte of every reported id (official Feature(id, version)).
      */
     data class SupportedFeatures(
         val features: Set<Int>,
         val hasMore: Boolean = false,
+        val versions: Map<Int, Int> = emptyMap(),
     ) : GaiaReport
 
-    /** GAIA v1 API-version response; negotiation only, no state to publish. */
-    object GaiaNegotiation : GaiaReport
+    /**
+     * Answer to GET_SUPPORTED_BATTERIES (`00 1D 1B 00 <id>...`): the battery ids the device can report.
+     * The official client only asks for levels of these ids; HyperDrop tables hardcode them per model.
+     */
+    data class SupportedBatteries(val ids: List<Int>) : GaiaReport
+
+    /**
+     * ERROR-type packet (`type = 3`). [status] is the framework error code of
+     * V3ErrorStatus (1 FEATURE_NOT_SUPPORTED, 2 COMMAND_NOT_SUPPORTED, …, 0xFF feature-specific) or -1 when
+     * the device sent no status byte.
+     */
+    data class Error(val feature: Int, val command: Int, val status: Int) : GaiaReport
+
+    /**
+     * GAIA v1 API-version acknowledgement. [apiVersion] is decoded when the payload
+     * carries the version bytes, null when only the header arrived.
+     */
+    data class GaiaNegotiation(val apiVersion: GaiaApiVersion? = null) : GaiaReport
 
     /** Payload that this command table does not recognise. */
     object Unknown : GaiaReport

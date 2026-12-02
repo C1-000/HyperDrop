@@ -15,6 +15,10 @@ object NoOpGaiaCommandTable : GaiaCommandTable {
     override val queryBatteryLevels: ByteArray = ByteArray(0)
     override val ancCycle: List<Int> = emptyList()
 
+    // No capability discovery either: this table must not put anything on the wire.
+    override val querySupportedFeatures: ByteArray? get() = null
+    override val querySupportedFeaturesNext: ByteArray? get() = null
+
     override fun setNoiseMode(uiStatus: Int): ByteArray? = null
     override fun setGainLevel(uiValue: Int): ByteArray? = null
     override fun setLedEnabled(enabled: Boolean): ByteArray = ByteArray(0)

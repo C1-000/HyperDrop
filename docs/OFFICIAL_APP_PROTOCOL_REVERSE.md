@@ -30,7 +30,7 @@
 
 相关字符串证据：`=====>connectDeviceBT: resolved chipType='`（L7409）、`resolveChipTypeForConnection error: uuid=`（L7456）、Flutter 方法 `_resolveChipTypeForConnection@249487043`、`ChipType`（L24670）。
 
-**机型→功能列表是服务端下发**：Dart `getDeviceFunc`（`net/http_utils.dart` 0x4d3a08）请求 `GET https://cdn-service.moondroplab.tech/api/v1/ota-config-app-resources/all`（query `version,appVersion`）；`products_all.json` 不含功能清单。本地按 UUID 匹配 chipType。
+**机型→功能列表是服务端下发**：Dart `getDeviceFunc`（`net/http_utils.dart` 0x4d3a08）请求 `GET https://cdn-service.moondroplab.tech/api/v1/ota-config-app-resources/all`（query `version,appVersion`）；`products_all.json` 不含功能清单。本地按 UUID 匹配 chipType。native 层的识别与能力不依赖这份列表：能力以耳机上报的 feature 为准，见 [OFFICIAL_APP_FULL_CHAIN.md](OFFICIAL_APP_FULL_CHAIN.md) 第 1、5 节。
 → 对 HyperDrop 的启示：**识别应基于 UUID + 能力探测，而非设备名字符串**（当前 `DeviceModels.kt` 正是按名字 alias 匹配，这是根本差异）。
 
 **Dart 层补充（blutter 一级证据，详见 [RE_REPORT.md](../../docs/RE_REPORT.md) §3）**：

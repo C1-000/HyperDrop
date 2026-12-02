@@ -15,16 +15,32 @@ import android.media.MediaRouter2
 import android.media.RouteDiscoveryPreference
 import android.os.SystemClock
 import cythen.hyperdrop.hook.Log
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import cythen.hyperdrop.BuildConfig
 import cythen.hyperdrop.config.ConfigManager
 import cythen.hyperdrop.device.DeviceRegistry
+import cythen.hyperdrop.device.FeatureGate
+import cythen.hyperdrop.device.FeatureRegistration
+import cythen.hyperdrop.device.FeatureSnapshot
+import cythen.hyperdrop.device.putFeatureSnapshot
+import cythen.hyperdrop.device.putObservedFeatures
 import cythen.hyperdrop.device.protocol.GaiaCommandTable
+import cythen.hyperdrop.device.protocol.GaiaPacket
 import cythen.hyperdrop.device.protocol.GaiaReport
 import cythen.hyperdrop.device.protocol.GaiaTransport
+import cythen.hyperdrop.device.protocol.AncPathKind
+import cythen.hyperdrop.device.protocol.AncPathSelector
+import cythen.hyperdrop.device.protocol.GenericGaiaCommandTable
+import cythen.hyperdrop.device.protocol.QtilFeature
+import cythen.hyperdrop.device.protocol.RuntimeAncCommandTable
+import cythen.hyperdrop.pods.gaia.GaiaHandshake
+import cythen.hyperdrop.pods.gaia.GaiaHandshakeRunner
 import cythen.hyperdrop.utils.MediaControl
 import cythen.hyperdrop.utils.SystemApisUtils
 import cythen.hyperdrop.utils.SystemApisUtils.setIconVisibility
@@ -51,6 +67,13 @@ private const val APP_UI_ACTIVE_TIMEOUT_MS = 600_000L
 private const val WRITE_CONFIRM_GRACE_MS = 5_000L
 // Guard against a malformed device that always reports "more pages" forever.
 private const val MAX_FEATURE_PAGES = 8
+// The official client retries a dropped transport twice, 400 ms apart (ConnectionRequest
+// .onError), before its ReconnectionDelegate backs off to seconds; the long timer follows.
+private const val QUICK_RECONNECT_DELAY_MS = 400L
+private const val QUICK_RECONNECT_ATTEMPTS = 2
+// GET_SUPPORTED_BATTERIES is answered at once by the firmware seen so far. If it stays
+// silent, the level query goes out with the model table's default battery ids instead.
+private const val BATTERY_IDS_WAIT_MS = 2_000L
 private const val DEFAULT_GAIN_LEVEL = 1 // medium (UI low/medium/high = 0/1/2)
 
 /** UI/system write actions that must not reach the earbuds while control is yielded. */
@@ -166,6 +189,26 @@ class DeviceSession {
     private val reconnectAttempts = AtomicInteger(0)
     private var reconnectPending = false
     private val decoder = GaiaTransport.StreamDecoder()
+    /**
+     * Protocol version of the frames commands are sent in: the version negotiated in the
+     * opening sequence once it completed (the official sender does the same), v4 before
+     * and otherwise, which is what every model behaved with so far.
+     */
+    @Volatile
+    private var frameVersion: Int = GaiaTransport.PROTOCOL_V4
+    /** Decoded packets of the current connection, consumed by the opening sequence. */
+    private var handshakeInbox: Channel<GaiaPacket>? = null
+    /** True while the opening sequence pages through the feature list itself. */
+    @Volatile
+    private var handshakeActive = false
+    /** Battery ids GET_SUPPORTED_BATTERIES named in this connection, in reported order. */
+    @Volatile
+    private var batteryIds: IntArray? = null
+    /** Completed by the reader with the answer to the pending GET_SUPPORTED_BATTERIES. */
+    @Volatile
+    private var batteryIdsAnswer: CompletableDeferred<IntArray>? = null
+    /** Guards the socket output stream so that frames are never written interleaved. */
+    private val writeLock = Any()
 
     private val broadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(p0: Context?, p1: Intent?) {
@@ -469,6 +512,15 @@ class DeviceSession {
                 putExtra("device_name", mDevice.name ?: cachedDeviceName)
             }
             putExtra("state", state)
+            // The app process has its own DeviceRegistry: tell it what this connection
+            // reported, so its capability view is gated exactly like the one in here.
+            val snapshot = DeviceRegistry.supportedFeaturesFor(deviceName())
+            if (snapshot != null) {
+                putFeatureSnapshot(snapshot)
+            } else {
+                val observed = DeviceRegistry.observedFeaturesFor(deviceName())
+                if (observed.isNotEmpty()) putObservedFeatures(observed)
+            }
         }
     }
 
@@ -628,9 +680,29 @@ class DeviceSession {
         }
     }
 
-    private fun createRfcommSocket(device: BluetoothDevice): BluetoothSocket {
-        return device.createRfcommSocketToServiceRecord(UUID.fromString(commandTable().sppUuid))
+    /**
+     * The official client opens an insecure RFCOMM socket (ConnectionThread.createSocket).
+     * The secure variant stays as a fallback for earbuds whose SPP channel insists on it.
+     */
+    private fun openRfcommSocket(device: BluetoothDevice): BluetoothSocket {
+        val uuid = UUID.fromString(commandTable().sppUuid)
+        val insecure = device.createInsecureRfcommSocketToServiceRecord(uuid)
+        try {
+            insecure.connect()
+            return insecure
+        } catch (insecureFailure: IOException) {
+            runCatching { insecure.close() }
+            Log.d(TAG, "insecure RFCOMM socket failed (${insecureFailure.message.orEmpty()}), retrying secure")
+        }
+        return device.createRfcommSocketToServiceRecord(uuid).also { it.connect() }
     }
+
+    /** True while this session holds [device] as its earbud, connected or reconnecting. */
+    fun isTracking(device: BluetoothDevice): Boolean =
+        isConnected && ::mDevice.isInitialized && mDevice.address.equals(device.address, ignoreCase = true)
+
+    /** True while this session is bound to an earbud at all (connected or waiting to reconnect). */
+    fun hasActiveSession(): Boolean = isConnected && ::mDevice.isInitialized
 
     fun connectPod(context: Context, device: BluetoothDevice, prefs: SharedPreferences, appRequested: Boolean = false) {
         connectionJob?.cancel()
@@ -657,6 +729,24 @@ class DeviceSession {
         ConfigManager.refreshFromPrefs(mPrefs)
         Log.d(TAG, "Adaptive support initial: ${currentCapabilities().adaptiveSupported}")
         Log.d(TAG, "RFCOMM UUID: ${commandTable().sppUuid}")
+        // transportType in the official app is not a server-side per-model table: it comes
+        // from the local Bluetooth stack (BluetoothDevice.getType(), 1=CLASSIC/2=LE/3=DUAL)
+        // and is passed from Dart back into native. GAIA-over-BLE is not implemented in this
+        // build, so the actual link is always SPP; log the detected local type for accuracy.
+        val profile = DeviceRegistry.profileFor(cachedDeviceName)
+        val localTransport = when (device.type) {
+            android.bluetooth.BluetoothDevice.DEVICE_TYPE_LE -> "LOW_ENERGY"
+            android.bluetooth.BluetoothDevice.DEVICE_TYPE_DUAL -> "DUAL"
+            else -> "CLASSIC"
+        }
+        RfcommLog.i(
+            mContext,
+            TAG,
+            "identify: name='$cachedDeviceName' address=${device.address} " +
+                "bluetoothType=${device.type}($localTransport) " +
+                "model=${profile.id} verified=${profile.verified} " +
+                "officialTransport=$localTransport link=CLASSIC (GAIA over BLE not implemented)",
+        )
 
         if (!receiverRegistered) {
             context.registerReceiver(broadcastReceiver, IntentFilter().apply {
@@ -868,8 +958,7 @@ class DeviceSession {
             closeSocketOnly()
             try {
                 val connectStartedAtMs = SystemClock.elapsedRealtime()
-                val newSocket = createRfcommSocket(mDevice)
-                newSocket.connect()
+                val newSocket = openRfcommSocket(mDevice)
                 // A yield may have landed while connect() was blocking (cancellation
                 // does not interrupt the blocking call). Never keep a socket the
                 // official app is trying to own, and never start a reader after
@@ -894,21 +983,10 @@ class DeviceSession {
 
                 startPacketReader(newSocket.inputStream)
 
-                delay(180)
-                // Match the official MOONDROP app: negotiate GAIA with a v1 API-version
-                // request, then use v4 for PUDDING commands.
-                sendPacketSafe(GaiaTransport.v1(commandTable().queryGaiaVersion))
-                delay(180)
-                sendPacketSafe(GaiaTransport.v4(commandTable().queryNoiseMode))
-                delay(100)
-                sendPacketSafe(GaiaTransport.v4(commandTable().queryGainLevel))
-                delay(100)
-                sendPacketSafe(GaiaTransport.v4(commandTable().queryLedState))
-                delay(100)
-                sendPacketSafe(GaiaTransport.v4(commandTable().querySupportedBatteries))
-                delay(80)
-                sendPacketSafe(GaiaTransport.v4(commandTable().queryBatteryLevels))
-
+                // The transport is up. The UI is told at once, as before at the end of the
+                // fixed burst; the official app likewise knows a device from its Bluetooth
+                // profiles before any GAIA answer. The battery toast keeps waiting for the
+                // first battery answer until the opening queries have been sent.
                 changeUIConnectionState("connected")
                 sendAppStatusBroadcast(OppoPodsAction.ACTION_PODS_CONNECTED) {
                     putExtra("address", mDevice.address)
@@ -917,13 +995,96 @@ class DeviceSession {
                 sendExternalPodsStatusBroadcast(OppoPodsAction.ACTION_PODS_CONNECTED) {
                     putExtra("device_name", mDevice.name ?: cachedDeviceName)
                 }
-                mShowedConnectedToast = true
+
+                // Every connection negotiates again and reads the feature list afresh
+                // (official: VendorHandler.start -> fetchFeatures on each connect).
+                batteryIds = null
+                val inbox = Channel<GaiaPacket>(Channel.UNLIMITED)
+                handshakeInbox = inbox
+                runOpeningSequence(inbox)
             } catch (e: IOException) {
                 Log.e(TAG, "RFCOMM connect failed", e)
                 changeUIConnectionState("error")
                 scheduleReconnect("connect failed")
             }
         }
+    }
+
+    /** Commands go out in frames of the negotiated protocol version. */
+    private fun frame(payload: ByteArray): ByteArray = GaiaTransport.frame(frameVersion, payload)
+
+    /**
+     * The official opening sequence — negotiate the GAIA version, read the feature list,
+     * register for the features that are driven — followed by status queries limited to
+     * what the earbud reported. Any failure falls back to the fixed query burst that every
+     * model worked with so far, ungated and on the strength of the model table.
+     */
+    private suspend fun runOpeningSequence(inbox: Channel<GaiaPacket>) {
+        val table = commandTable()
+        handshakeActive = true
+        // Frames are v4 until the negotiation says otherwise; a failed negotiation leaves it there.
+        frameVersion = GaiaTransport.PROTOCOL_V4
+        try {
+            val machine = GaiaHandshake(negotiateRequest = table.queryGaiaVersion)
+            val runner = GaiaHandshakeRunner(
+                nowMs = { SystemClock.elapsedRealtime() },
+                awaitPacket = { waitMs ->
+                    inbox.tryReceive().getOrNull() ?: withTimeoutOrNull(waitMs) { inbox.receive() }
+                },
+                send = { version, payload, _ -> sendPacketSafe(GaiaTransport.frame(version, payload)) },
+                spaceSendsMs = { delay(GaiaHandshake.REGISTRATION_SPACING_MS) },
+                note = { Log.d(TAG, "handshake: $it") },
+            )
+            when (val outcome = runner.run(machine)) {
+                is GaiaHandshake.Output.Complete -> {
+                    frameVersion = outcome.frameVersion
+                    val snapshot = outcome.snapshot
+                    DeviceRegistry.recordSupportedFeatures(deviceName(), snapshot)
+                    val summary = snapshot.features.entries.joinToString(" ") { "0x%02X=%d".format(it.key, it.value) }
+                    val refused = snapshot.registration.filterValues { it == FeatureRegistration.FAILED }.keys
+                    RfcommLog.i(
+                        mContext,
+                        TAG,
+                        "handshake complete: api=${outcome.apiVersion.apiVersionMajor}.${outcome.apiVersion.apiVersionMinor} " +
+                            "protocol=${outcome.apiVersion.protocolVersion} features=[$summary]" +
+                            (if (refused.isEmpty()) "" else " refused=$refused") +
+                            (if (snapshot.registrationSupported) "" else " registration unanswered"),
+                    )
+                    // Replays the connection state, now carrying the snapshot for the app process.
+                    changeUIConnectionState("connected")
+                    sendStatusQueryPackets(immediateReconnect = false)
+                }
+
+                is GaiaHandshake.Output.Fail -> {
+                    DeviceRegistry.clearSupportedFeatures(deviceName())
+                    RfcommLog.w(mContext, TAG, "handshake failed: ${outcome.failure}; fixed query sequence used instead")
+                    sendLegacyOpeningQueries()
+                }
+
+                is GaiaHandshake.Output.Send -> Unit
+                is GaiaHandshake.Output.Note -> Unit
+            }
+        } finally {
+            handshakeActive = false
+            handshakeInbox = null
+        }
+    }
+
+    /** Fixed query burst that every model worked with before the opening sequence existed. */
+    private suspend fun sendLegacyOpeningQueries() {
+        delay(180)
+        // Negotiate GAIA with a v1 API-version request, then use v4 for the commands.
+        sendPacketSafe(GaiaTransport.v1(commandTable().queryGaiaVersion))
+        delay(180)
+        sendPacketSafe(frame(commandTable().queryNoiseMode))
+        delay(100)
+        sendPacketSafe(frame(commandTable().queryGainLevel))
+        delay(100)
+        sendPacketSafe(frame(commandTable().queryLedState))
+        delay(100)
+        queryBatterySequence()
+        // Same moment as before for the battery toast: right after the last opening query.
+        mShowedConnectedToast = true
     }
 
     // No periodic RFCOMM polling. ANC changes are consumed from the earbud's GAIA
@@ -953,9 +1114,13 @@ class DeviceSession {
             return
         }
         val attempt = reconnectAttempts.incrementAndGet()
-        Log.d(TAG, "schedule RFCOMM reconnect reason=$reason attempt=$attempt delay=${AUTO_RECONNECT_DELAY_MS}ms")
+        // The official client's first retries come quickly (ConnectionRequest.onError:
+        // two more attempts, 400 ms apart); only then does its reconnection delegate
+        // back off to seconds.
+        val delayMs = if (attempt <= QUICK_RECONNECT_ATTEMPTS) QUICK_RECONNECT_DELAY_MS else AUTO_RECONNECT_DELAY_MS
+        Log.d(TAG, "schedule RFCOMM reconnect reason=$reason attempt=$attempt delay=${delayMs}ms")
         reconnectJob = CoroutineScope(Dispatchers.IO).launch {
-            delay(AUTO_RECONNECT_DELAY_MS)
+            delay(delayMs)
             reconnectJob = null
             reconnectPending = false
             connectRfcomm()
@@ -971,6 +1136,7 @@ class DeviceSession {
         readerJob?.cancel()
         readerJob = null
         decoder.reset()
+        handshakeInbox = null
         try {
             socket?.close()
         } catch (_: IOException) {}
@@ -1010,6 +1176,12 @@ class DeviceSession {
         describeGaiaFrame(payload)?.let { frame ->
             RfcommLog.d(mContext, "RFCOMM/FRAME") { frame }
             Log.d(TAG) { "GAIA frame: $frame" }
+        }
+        Log.v(TAG, "GAIA payload: ${payload.toHexString(HexFormat.UpperCase)}")
+        // While the opening sequence runs every packet is handed to it first. The reader
+        // thread stays the only writer here, and normal handling goes on below.
+        if (handshakeActive) {
+            GaiaPacket.decode(payload)?.let { handshakeInbox?.trySend(it) }
         }
         when (val report = commandTable().parse(payload)) {
             is GaiaReport.AncMode -> {
@@ -1159,7 +1331,12 @@ class DeviceSession {
             }
             is GaiaReport.SupportedFeatures -> {
                 Log.i(TAG, "supported features: ${report.features} hasMore=${report.hasMore}")
+                // The opening sequence pages through the list itself and stores the
+                // complete result; this walker only serves the legacy query burst.
+                if (handshakeActive) return
                 DeviceRegistry.recordObservedFeatures(deviceName(), report.features)
+                // Hands the ids to the app process, which keeps its own copy of the list.
+                changeUIConnectionState(currentConnectionState())
                 // Walk follow-up pages until the device says it has no more, with a hard
                 // cap so a malformed "always more" device cannot loop forever.
                 if (report.hasMore && featurePageCount.get() < MAX_FEATURE_PAGES) {
@@ -1167,13 +1344,30 @@ class DeviceSession {
                         val page = featurePageCount.incrementAndGet()
                         CoroutineScope(Dispatchers.IO).launch {
                             delay(100)
-                            sendPacketSafe(GaiaTransport.v4(next), "supported features page $page")
+                            sendPacketSafe(frame(next), "supported features page $page")
                         }
                     }
                 }
             }
-            GaiaReport.GaiaNegotiation -> {
-                Log.d(TAG) { "GAIA negotiation response: ${payload.toHexString(HexFormat.UpperCase)}" }
+            is GaiaReport.SupportedBatteries -> {
+                val ids = report.ids.toIntArray()
+                RfcommLog.i(mContext, TAG) { "supported batteries: ${report.ids}" }
+                batteryIds = ids
+                // Official order: GET_SUPPORTED_BATTERIES, then GET_BATTERY_LEVELS for
+                // exactly the ids that were named (V3BatteryPlugin.fetchBatteryLevels).
+                CoroutineScope(Dispatchers.IO).launch {
+                    sendPacketSafe(frame(commandTable().queryBatteryLevels(ids)), "battery levels query")
+                }
+                batteryIdsAnswer?.complete(ids)
+            }
+            is GaiaReport.Error -> {
+                Log.d(
+                    TAG,
+                    "GAIA error: feature=0x%02X command=0x%02X status=%d".format(report.feature, report.command, report.status),
+                )
+            }
+            is GaiaReport.GaiaNegotiation -> {
+                Log.d(TAG) { "GAIA negotiation response: ${report.apiVersion ?: payload.toHexString(HexFormat.UpperCase)}" }
             }
             GaiaReport.Unknown -> {
                 Log.d(TAG) { "Unhandled GAIA payload: ${payload.toHexString(HexFormat.UpperCase)}" }
@@ -1242,8 +1436,12 @@ class DeviceSession {
             }
             noteTxForPairing(packet)
             RfcommLog.d(mContext, "RFCOMM/TX") { packet.toHexString(HexFormat.UpperCase) }
-            currentSocket.outputStream.write(packet)
-            currentSocket.outputStream.flush()
+            // Several coroutines write to the one socket; a frame must never be interleaved
+            // with another.
+            synchronized(writeLock) {
+                currentSocket.outputStream.write(packet)
+                currentSocket.outputStream.flush()
+            }
         } catch (e: IOException) {
             Log.e(TAG, "Send packet failed", e)
             RfcommLog.e(mContext, TAG, "send failed: ${e.message.orEmpty()}")
@@ -1310,10 +1508,10 @@ class DeviceSession {
             return
         }
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(GaiaTransport.v4(packet), "transparency vocal")
+            sendPacketSafe(frame(packet), "transparency vocal")
             commandTable().queryVoiceConfig?.let { q ->
                 delay(140)
-                sendPacketSafe(GaiaTransport.v4(q), "voice config query")
+                sendPacketSafe(frame(q), "voice config query")
             }
         }
     }
@@ -1325,10 +1523,10 @@ class DeviceSession {
             return
         }
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(GaiaTransport.v4(packet), "spatial audio")
+            sendPacketSafe(frame(packet), "spatial audio")
             commandTable().querySpatialAudio?.let { q ->
                 delay(140)
-                sendPacketSafe(GaiaTransport.v4(q), "spatial audio query")
+                sendPacketSafe(frame(q), "spatial audio query")
             }
         }
     }
@@ -1337,10 +1535,10 @@ class DeviceSession {
     fun setHeadTracking(enabled: Boolean) {
         val packet = commandTable().setHeadTracking(enabled) ?: return
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(GaiaTransport.v4(packet), "head tracking")
+            sendPacketSafe(frame(packet), "head tracking")
             commandTable().queryHeadTracking?.let { q ->
                 delay(140)
-                sendPacketSafe(GaiaTransport.v4(q), "head tracking query")
+                sendPacketSafe(frame(q), "head tracking query")
             }
         }
     }
@@ -1355,10 +1553,10 @@ class DeviceSession {
         currentVoiceIndex = index
         changeUIPromptTone(enabled, currentPromptVolume, index)
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(GaiaTransport.v4(packet), "prompt tone")
+            sendPacketSafe(frame(packet), "prompt tone")
             commandTable().queryVoiceConfig?.let { q ->
                 delay(140)
-                sendPacketSafe(GaiaTransport.v4(q), "voice config query")
+                sendPacketSafe(frame(q), "voice config query")
             }
         }
     }
@@ -1379,10 +1577,10 @@ class DeviceSession {
         lhdcWriteGraceUntilMs = SystemClock.elapsedRealtime() + WRITE_CONFIRM_GRACE_MS
         changeUILhdc(enabled)
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(GaiaTransport.v4(packet), "LHDC")
+            sendPacketSafe(frame(packet), "LHDC")
             commandTable().queryLhdc?.let { q ->
                 delay(140)
-                sendPacketSafe(GaiaTransport.v4(q), "LHDC query")
+                sendPacketSafe(frame(q), "LHDC query")
             }
         }
     }
@@ -1394,10 +1592,10 @@ class DeviceSession {
         lc3WriteGraceUntilMs = SystemClock.elapsedRealtime() + WRITE_CONFIRM_GRACE_MS
         changeUILc3(enabled)
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(GaiaTransport.v4(packet), "LC3")
+            sendPacketSafe(frame(packet), "LC3")
             commandTable().queryLc3?.let { q ->
                 delay(140)
-                sendPacketSafe(GaiaTransport.v4(q), "LC3 query")
+                sendPacketSafe(frame(q), "LC3 query")
             }
         }
     }
@@ -1409,10 +1607,10 @@ class DeviceSession {
         ldacWriteGraceUntilMs = SystemClock.elapsedRealtime() + WRITE_CONFIRM_GRACE_MS
         changeUILdac(enabled)
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(GaiaTransport.v4(packet), "LDAC")
+            sendPacketSafe(frame(packet), "LDAC")
             commandTable().queryLdac?.let { q ->
                 delay(140)
-                sendPacketSafe(GaiaTransport.v4(q), "LDAC query")
+                sendPacketSafe(frame(q), "LDAC query")
             }
         }
     }
@@ -1424,10 +1622,10 @@ class DeviceSession {
         dualWriteGraceUntilMs = SystemClock.elapsedRealtime() + WRITE_CONFIRM_GRACE_MS
         changeUIDualConnection(enabled)
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(GaiaTransport.v4(packet), "dual connection")
+            sendPacketSafe(frame(packet), "dual connection")
             commandTable().queryDualConnection?.let { q ->
                 delay(140)
-                sendPacketSafe(GaiaTransport.v4(q), "dual connection query")
+                sendPacketSafe(frame(q), "dual connection query")
             }
         }
     }
@@ -1437,7 +1635,7 @@ class DeviceSession {
         val query = commandTable().querySupportedFeatures ?: return
         featurePageCount.set(0)
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(GaiaTransport.v4(query), "supported features query")
+            sendPacketSafe(frame(query), "supported features query")
         }
     }
 
@@ -1449,9 +1647,9 @@ class DeviceSession {
         changeUIGainLevel(currentGainLevel)
         CoroutineScope(Dispatchers.IO).launch {
             Log.d(TAG, "set gain: ui=$level wire=${commandTable().gainUiToWire(level)}")
-            sendPacketSafe(GaiaTransport.v4(packet), "gain")
+            sendPacketSafe(frame(packet), "gain")
             delay(140)
-            sendPacketSafe(GaiaTransport.v4(commandTable().queryGainLevel))
+            sendPacketSafe(frame(commandTable().queryGainLevel))
         }
     }
 
@@ -1459,9 +1657,9 @@ class DeviceSession {
         currentLedEnabled = enabled
         changeUILedState(enabled)
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(GaiaTransport.v4(commandTable().setLedEnabled(enabled)), "LED")
+            sendPacketSafe(frame(commandTable().setLedEnabled(enabled)), "LED")
             delay(140)
-            sendPacketSafe(GaiaTransport.v4(commandTable().queryLedState))
+            sendPacketSafe(frame(commandTable().queryLedState))
         }
     }
 
@@ -1476,8 +1674,32 @@ class DeviceSession {
     private fun deviceName(): String =
         if (::mDevice.isInitialized) mDevice.name ?: cachedDeviceName else cachedDeviceName
 
-    private fun commandTable(): GaiaCommandTable =
-        DeviceRegistry.profileFor(deviceName()).commandTable
+    /**
+     * Command table for the current connection.
+     *
+     * The ANC command family follows the feature list reported by the opening sequence —
+     * the same authority the capability gate uses — while every other command family keeps
+     * the model's real-device-verified table. For a verified model whose reported features
+     * match its declaration (PUDDING: 0x20 / ANC_V2) this returns the original table byte for
+     * byte; only a device that reports a different ANC family is redirected.
+     */
+    private fun commandTable(): GaiaCommandTable {
+        val name = deviceName()
+        val profile = DeviceRegistry.profileFor(name)
+        val table = profile.commandTable
+        val snapshot = DeviceRegistry.supportedFeaturesFor(name) ?: return table
+        val declared = profile.controlProfile.ancPath
+        val selected = AncPathSelector.select(snapshot, declared)
+        if (selected == declared) return table
+        val ancDelegate = GenericGaiaCommandTable(
+            ancPathKind = selected,
+            ancSetMap = profile.controlProfile.ancSetMap,
+            ancGetMap = profile.controlProfile.ancGetMap,
+            gainMap = profile.controlProfile.gainMap,
+        )
+        RfcommLog.d(mContext, TAG, "ANC command family follows reported feature: $declared -> $selected")
+        return RuntimeAncCommandTable(table, ancDelegate, selected)
+    }
 
     private fun currentCapabilities(): cythen.hyperdrop.device.DeviceCapabilities {
         return cythen.hyperdrop.device.DeviceRegistry.detectDeviceCapabilities(
@@ -1501,62 +1723,119 @@ class DeviceSession {
         ancWriteGraceUntilMs = SystemClock.elapsedRealtime() + WRITE_CONFIRM_GRACE_MS
         changeUIAncStatus(mode)
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(GaiaTransport.v4(packet), "noise control")
+            sendPacketSafe(frame(packet), "noise control")
             delay(180)
-            sendPacketSafe(GaiaTransport.v4(commandTable().queryNoiseMode))
+            sendPacketSafe(frame(commandTable().queryNoiseMode))
         }
     }
 
     fun queryBattery() {
         CoroutineScope(Dispatchers.IO).launch {
-            sendPacketSafe(
-                GaiaTransport.v4(commandTable().querySupportedBatteries),
-                "battery query"
-            )
-            delay(80)
-            sendPacketSafe(GaiaTransport.v4(commandTable().queryBatteryLevels))
+            queryBatterySequence()
+        }
+    }
+
+    /**
+     * Asks which batteries exist, then reads exactly those (official: V3BatteryPlugin).
+     * The id list is asked for once per connection; an earbud that does not answer within
+     * [BATTERY_IDS_WAIT_MS] gets the model table's default ids as before.
+     */
+    private suspend fun queryBatterySequence() {
+        val table = commandTable()
+        val known = batteryIds
+        if (known != null) {
+            sendPacketSafe(frame(table.queryBatteryLevels(known)))
+            return
+        }
+        val answer = CompletableDeferred<IntArray>()
+        batteryIdsAnswer = answer
+        sendPacketSafe(frame(table.querySupportedBatteries), "battery query")
+        val ids = withTimeoutOrNull(BATTERY_IDS_WAIT_MS) { answer.await() }
+        if (batteryIdsAnswer === answer) batteryIdsAnswer = null
+        if (ids == null && batteryIds == null) {
+            Log.d(TAG, "GET_SUPPORTED_BATTERIES unanswered; querying the table's default battery ids")
+            sendPacketSafe(frame(table.queryBatteryLevels), "battery levels query")
         }
     }
 
     fun queryStatus(immediateReconnect: Boolean = true) {
+        if (handshakeActive) {
+            // The opening sequence asks for every status itself as soon as it is done.
+            Log.d(TAG, "status query skipped: opening sequence still running")
+            return
+        }
         CoroutineScope(Dispatchers.IO).launch {
             sendStatusQueryPackets(immediateReconnect)
         }
     }
 
+    /**
+     * Reads every status the earbud supports. With a feature list from the opening
+     * sequence only the reported features are asked, as the official client only starts
+     * plugins for reported features; without one everything is asked as before.
+     */
     private suspend fun sendStatusQueryPackets(immediateReconnect: Boolean = true) {
+        val table = commandTable()
         val reason = if (immediateReconnect) "status query" else null
-        sendPacketSafe(GaiaTransport.v4(commandTable().queryNoiseMode), reason)
-        delay(100)
-        // Feature discovery first so observation can open capabilities before the UI reads them.
-        featurePageCount.set(0)
-        commandTable().querySupportedFeatures?.let {
-            sendPacketSafe(GaiaTransport.v4(it), "supported features query")
+        val snapshot = DeviceRegistry.supportedFeaturesFor(deviceName())
+        val allowed = { feature: QtilFeature -> FeatureGate.queryAllowed(snapshot, feature) }
+        // ANC follows the runtime family; query only when that family is usable, so a
+        // device that reported no ANC plugin never receives an ANC GET (same as the
+        // official app, which starts no ANC plugin at all).
+        val ancFeature = when (val ancPath = table.ancPath) {
+            AncPathKind.ANC_V2 -> QtilFeature.ANC_V2
+            AncPathKind.ANC_V1 -> QtilFeature.ANC
+            AncPathKind.AUDIO_CURATION -> QtilFeature.AUDIO_CURATION
+        }
+        if (allowed(ancFeature)) {
+            sendPacketSafe(frame(table.queryNoiseMode), reason)
         }
         delay(100)
-        sendPacketSafe(GaiaTransport.v4(commandTable().queryGainLevel))
+        if (snapshot == null) {
+            // Feature discovery first so observation can open capabilities before the UI reads them.
+            featurePageCount.set(0)
+            table.querySupportedFeatures?.let {
+                sendPacketSafe(frame(it), "supported features query")
+            }
+            delay(100)
+        }
+        if (allowed(QtilFeature.DAC_GAIN)) {
+            sendPacketSafe(frame(table.queryGainLevel))
+        }
         delay(100)
-        sendPacketSafe(GaiaTransport.v4(commandTable().queryLedState))
+        if (allowed(QtilFeature.LED)) {
+            sendPacketSafe(frame(table.queryLedState))
+        }
         delay(100)
         // Space the feature queries too: back-to-back RFCOMM frames can be coalesced
         // by the earbud and one of the responses lost.
-        commandTable().querySpatialAudio?.let { sendPacketSafe(GaiaTransport.v4(it), "spatial audio query") }
+        if (allowed(QtilFeature.SPATIAL_AUDIO)) {
+            table.querySpatialAudio?.let { sendPacketSafe(frame(it), "spatial audio query") }
+            delay(100)
+            table.queryHeadTracking?.let { sendPacketSafe(frame(it), "head tracking query") }
+        }
         delay(100)
-        commandTable().queryHeadTracking?.let { sendPacketSafe(GaiaTransport.v4(it), "head tracking query") }
+        if (allowed(QtilFeature.VOICE)) {
+            table.queryVoiceConfig?.let { sendPacketSafe(frame(it), "voice config query") }
+        }
         delay(100)
-        commandTable().queryVoiceConfig?.let { sendPacketSafe(GaiaTransport.v4(it), "voice config query") }
+        if (allowed(QtilFeature.CODEC_TYPE)) {
+            table.queryLhdc?.let { sendPacketSafe(frame(it), "LHDC query") }
+            delay(100)
+            table.queryLc3?.let { sendPacketSafe(frame(it), "LC3 query") }
+            delay(100)
+            table.queryLdac?.let { sendPacketSafe(frame(it), "LDAC query") }
+        }
         delay(100)
-        commandTable().queryLhdc?.let { sendPacketSafe(GaiaTransport.v4(it), "LHDC query") }
+        if (allowed(QtilFeature.ONEBRINGTWO)) {
+            table.queryDualConnection?.let { sendPacketSafe(frame(it), "dual connection query") }
+        }
         delay(100)
-        commandTable().queryLc3?.let { sendPacketSafe(GaiaTransport.v4(it), "LC3 query") }
-        delay(100)
-        commandTable().queryLdac?.let { sendPacketSafe(GaiaTransport.v4(it), "LDAC query") }
-        delay(100)
-        commandTable().queryDualConnection?.let { sendPacketSafe(GaiaTransport.v4(it), "dual connection query") }
-        delay(100)
-        sendPacketSafe(GaiaTransport.v4(commandTable().querySupportedBatteries))
-        delay(80)
-        sendPacketSafe(GaiaTransport.v4(commandTable().queryBatteryLevels))
+        if (allowed(QtilFeature.BATTERY)) {
+            queryBatterySequence()
+        }
+        // Same moment as before for the battery toast: right after the last opening query.
+        mShowedConnectedToast = true
     }
 
     fun disconnectAudio(context: Context, device: BluetoothDevice?) {
