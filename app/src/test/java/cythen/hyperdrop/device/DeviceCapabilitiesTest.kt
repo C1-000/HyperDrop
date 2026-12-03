@@ -151,7 +151,10 @@ class DeviceCapabilitiesTest {
         assertTrue(ultrasonic.lc3Supported)
         assertTrue(ultrasonic.ldacSupported)
         assertFalse(ultrasonic.lhdcSupported)
-        assertTrue(ultrasonic.dualConnectionSupported)
+        // ONEBRINGTWO(0x14) is reported, but the official app has no dual-device UI for
+        // this model. A verified archive is final: a reported feature cannot open a
+        // capability the archive deliberately left off.
+        assertFalse(ultrasonic.dualConnectionSupported)
         assertFalse(ultrasonic.spatialAudioSupported)
         assertFalse(ultrasonic.ledSupported)
         // U.C.T.S: open-fit, hardware has NO ANC.
@@ -273,6 +276,30 @@ class DeviceCapabilitiesTest {
         assertTrue(observed.promptVolumeSupported)
         // No observed bit for spatial → stays closed.
         assertFalse(observed.spatialAudioSupported)
+    }
+
+    @Test
+    fun `a verified model ignores reported features that would open a capability`() {
+        // Ultrasonic reports ONEBRINGTWO(0x14) but has no dual-device UI in the official
+        // app. Its verified archive says dualConnection=false and must stay that way even
+        // with the feature present — same finality rule as codec observation.
+        val ultrasonic = DeviceRegistry.detectDeviceCapabilities("MOONDROP Ultrasonic")
+        assertFalse(ultrasonic.dualConnectionSupported)
+
+        // The observation layer is suppressed for a verified profile, but still opens
+        // capabilities for an inferred profile with the very same reported feature.
+        val verified = DeviceRegistry.resolveCapabilities(
+            DeviceCapabilities.NONE,
+            setOf(CapabilityProfile.F_ONEBRINGTWO),
+            verified = true,
+        )
+        assertFalse(verified.dualConnectionSupported)
+        val inferred = DeviceRegistry.resolveCapabilities(
+            DeviceCapabilities.NONE,
+            setOf(CapabilityProfile.F_ONEBRINGTWO),
+            verified = false,
+        )
+        assertTrue(inferred.dualConnectionSupported)
     }
 
     @Test

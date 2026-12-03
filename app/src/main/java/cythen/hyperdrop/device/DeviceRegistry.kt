@@ -140,12 +140,19 @@ object DeviceRegistry {
      * Apply observed features to a declared capability view. Two-state semantics:
      * a declared capability stays authoritative; each observed feature opens the
      * capability it governs. Never closes anything.
+     *
+     * A verified model is exempt: its archive was confirmed on real hardware and is
+     * final, so a reported feature must not open a capability the archive deliberately
+     * left off (e.g. Ultrasonic reports ONEBRINGTWO 0x14 but its official app exposes no
+     * dual-device UI). Observation teaches inferred/unknown models only. Codecs already
+     * follow the same rule in [recordObservedCodec].
      */
     internal fun resolveCapabilities(
         declared: DeviceCapabilities,
         features: Set<Int>,
+        verified: Boolean = false,
     ): DeviceCapabilities {
-        if (features.isEmpty()) return declared
+        if (features.isEmpty() || verified) return declared
         var result = declared
         OBSERVATION_RULES.forEach { rule ->
             if (features.contains(rule.featureId)) result = rule.open(result)
@@ -186,7 +193,7 @@ object DeviceRegistry {
         // observation; without one the accumulated union of earlier GET answers is used.
         val snapshot = supportedFeatures[key]
         val observed = snapshot?.features?.keys ?: observedFeatures[key].orEmpty()
-        val base = resolveCapabilities(declared, observed)
+        val base = resolveCapabilities(declared, observed, profile.verified)
         val codecs = observedCodecs[key].orEmpty()
         // A confirmed ON codec report opens exactly that codec; never closes a declared one.
         // [recordObservedCodec] already dropped OFF reports and verified models.

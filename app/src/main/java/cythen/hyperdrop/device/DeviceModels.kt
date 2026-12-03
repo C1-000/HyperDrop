@@ -376,10 +376,13 @@ object DeviceModels {
         // only two cells [1,2] (no case). LDAC and LC3 are both supported — user-confirmed on the
         // real unit; the log's LDAC OFF is just its state at capture time, not absence of the codec.
         // Both are declared explicitly because verified models ignore runtime codec observation.
-        // Keep ANC at the conservative three-state set, no case column, no LHDC (never answered).
+        // ONEBRINGTWO(0x14) is reported and answered but the official app exposes NO dual-device
+        // feature for this model, so dualConnection stays off (a reported feature alone is not
+        // proof the user-facing capability exists — see the codec rule). Keep ANC at the
+        // conservative three-state set, no case column, no LHDC (never answered).
         inferred(
             "moondrop_ultrasonic", "MOONDROP Ultrasonic", listOf("ultrasonic"), "moondrop_ultrasonic",
-            gain = gainIdentity, lc3 = true, ldac = true, dualConnection = true,
+            gain = gainIdentity, lc3 = true, ldac = true,
             batteryForm = BatteryForm.TWS_TWO_WAY, verified = true,
         ),
         inferred("voyager", "MOONDROP VOYAGER", listOf("voyager"), "moondrop_voyager", batteryForm = BatteryForm.SINGLE_DEVICE),
