@@ -19,7 +19,6 @@ import cythen.hyperdrop.config.DeviceImageCatalog
 import cythen.hyperdrop.config.PodImagePrefs
 import cythen.hyperdrop.device.DeviceModels
 import cythen.hyperdrop.hook.Log
-import cythen.hyperdrop.utils.SystemApisUtils.notifyAsUser
 import cythen.hyperdrop.utils.miuiStrongToast.data.BatteryParams
 
 /**
@@ -165,9 +164,7 @@ object FocusIslandUtil {
                 .addExtras(extras)
                 .build()
 
-            // ISLAND.md: focus notifications must be published for the current user;
-            // a missing/invalid user makes SystemUI drop the island data (appUid=-1).
-            nm.notifyAsUser(null, NOTIFICATION_ID, notification, android.os.Process.myUserHandle())
+            nm.notify(NOTIFICATION_ID, notification)
             lastShownAt = now
             Handler(Looper.getMainLooper()).postDelayed({
                 runCatching { nm.cancel(NOTIFICATION_ID) }

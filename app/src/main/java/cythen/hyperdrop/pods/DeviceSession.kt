@@ -646,9 +646,11 @@ class DeviceSession {
             sendExternalPodsStatusBroadcast(OppoPodsAction.ACTION_PODS_CONNECTED) {
                 putExtra("device_name", mDevice.name ?: cachedDeviceName)
             }
-            // HyperOriG emits a Focus Island once for every real connection instead of
-            // depending on a hidden/legacy island preference. Keep that behaviour for PUDDING.
-            MiuiStrongToastUtil.showPodsBatteryToastByMiuiBt(mContext!!, batteryParams, mDevice)
+            // Island mode decides which island is allowed: none disables both,
+            // official leaves only the ROM headset island, module shows this one.
+            if (ConfigManager.islandMode() == ConfigManager.ISLAND_MODE_MODULE) {
+                MiuiStrongToastUtil.showPodsBatteryToastByMiuiBt(mContext!!, batteryParams, mDevice)
+            }
             mShowedConnectedToast = true
         }
         MiuiStrongToastUtil.showPodsNotificationByMiuiBt(mContext!!, batteryParams, mDevice)
@@ -942,9 +944,8 @@ class DeviceSession {
         }
     }
 
-    private fun shouldShowIsland(timing: Int): Boolean {
-        return ConfigManager.islandMode() == ConfigManager.ISLAND_MODE_MODULE &&
-                timing in ConfigManager.islandShowTimings()
+    private fun shouldShowIsland(@Suppress("UNUSED_PARAMETER") timing: Int): Boolean {
+        return ConfigManager.islandMode() == ConfigManager.ISLAND_MODE_MODULE
     }
 
     private fun islandShowTimingForChange(previous: WearState?, current: WearState?): Int? {

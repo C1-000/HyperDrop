@@ -17,7 +17,6 @@ import android.graphics.Canvas
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import com.xzakota.hyper.notification.focus.FocusNotification
-import cythen.hyperdrop.utils.FocusIslandUtil
 import cythen.hyperdrop.utils.SystemApisUtils.notifyAsUser
 import cythen.hyperdrop.utils.PodImageLoader
 import cythen.hyperdrop.config.ConfigManager
@@ -34,6 +33,9 @@ object MiBluetoothToastHook : HookContext() {
     // 通过接收 ACTION_PODS_ANC_CHANGED 广播与 DeviceSession 保持同步
     private var localAncMode = 1
 
+    // How long the island stays expanded before the card re-posts it as collapsed.
+    private const val ISLAND_FLOAT_MS = 5_000L
+
     override fun onHook() {
 
         // HyperOS can still let the user clear an ongoing notification. Cache the most
@@ -43,6 +45,10 @@ object MiBluetoothToastHook : HookContext() {
         val activeAddresses = HashSet<String>()
         val restoreHandler = android.os.Handler(android.os.Looper.getMainLooper())
         val restoreRunnables = HashMap<String, Runnable>()
+        // Address -> instant (elapsedRealtime) at which the floated island must collapse,
+        // plus the pending re-post that retracts it.
+        val islandFloatUntil = HashMap<String, Long>()
+        val islandCollapseRunnables = HashMap<String, Runnable>()
 
         fun deleteIntent(context: Context, bluetoothDevice: BluetoothDevice): PendingIntent? {
             val intent = Intent("com.android.bluetooth.headset.notification.cancle")
@@ -135,14 +141,33 @@ object MiBluetoothToastHook : HookContext() {
                 if (batteryParams.right?.isConnected == true && (batteryParams.right?.battery ?: 0) > 0)
                     aodParts.add("R ${batteryParams.right!!.battery}%")
                 val aodText = aodParts.joinToString(" | ")
+                // One focus notification carries card + island + AOD. Only the first post
+                // of a connection floats the island, and only when the island mode allows
+                // the module island at all. Posts inside the float window leave the island
+                // untouched; posts after it ship dismissIsland=true to retract it, because
+                // neither enableFloat=false nor islandTimeout retract it on HyperOS.
+                val now = android.os.SystemClock.elapsedRealtime()
+                val moduleIsland = ConfigManager.islandMode() == ConfigManager.ISLAND_MODE_MODULE
+                val floatUntil = islandFloatUntil[address]
+                val floatIsland = moduleIsland && floatUntil == null
+                if (floatIsland) islandFloatUntil[address] = now + ISLAND_FLOAT_MS
+                val dismissIslandNow = !moduleIsland || (floatUntil != null && now > floatUntil)
+                val leftBatteryText = if (batteryParams.left?.isConnected == true)
+                    "${batteryParams.left!!.battery}" else "-"
+                val rightBatteryText = if (batteryParams.right?.isConnected == true)
+                    "${batteryParams.right!!.battery}" else "-"
+                val islandText = aodText.ifBlank { contentText }
+                val leftArtBitmap = PodImageLoader.loadIslandLeftBitmap(context, prefs, address)
+                val rightArtBitmap = PodImageLoader.loadIslandRightBitmap(context, prefs, address)
                 val focusExtras = FocusNotification.buildV3 {
                     val logo = createPicture("key_headset", headsetIcon)
-                    // 10003 is only the persistent card + AOD carrier. Its island block
-                    // exists so HyperOS does not add a default permanent capsule, but
-                    // dismissIsland keeps it from floating. The floating island is the
-                    // separate 10086 carrier (left/right ear art + battery), shown once
-                    // on connect and cancelled after 5 seconds.
-                    enableFloat = false
+                    val picLeft = leftArtBitmap
+                        ?.let { createPicture("key_pic_left", Icon.createWithBitmap(it)) } ?: logo
+                    val picRight = rightArtBitmap
+                        ?.let { createPicture("key_pic_right", Icon.createWithBitmap(it)) } ?: logo
+                    // enableFloat makes the card itself float as the island. It is only
+                    // true for the first post of a connection.
+                    enableFloat = floatIsland
                     ticker = alias ?: ""
                     updatable = true
                     // AOD text lives on the template base so it survives the focus session.
@@ -155,31 +180,38 @@ object MiBluetoothToastHook : HookContext() {
                             src = logo
                         }
                         title = alias ?: ""
-                        content = contentText
+                        // The island renders iconTextInfo.content, so it carries the
+                        // ear battery text rather than the card summary.
+                        content = islandText
                     }
 
                     island {
                         islandProperty = 1
-                        // bigIslandArea only: smallIslandArea is the summary-state slot;
-                        // leaving it out gives the summary state no content to dwell on.
-                        dismissIsland = true
-                        islandTimeout = 5
+                        // dismissIsland=true is what actually retracts the island on this
+                        // ROM (islandTimeout/enableFloat do not).
+                        if (dismissIslandNow) dismissIsland = true
+                        // bigIslandArea only: smallIslandArea is the summary-state slot.
                         bigIslandArea {
                             imageTextInfoLeft {
                                 type = 1
                                 picInfo {
                                     type = 1
-                                    pic = logo
+                                    pic = picLeft
                                 }
                                 textInfo {
-                                    title = alias ?: ""
+                                    title = leftBatteryText
+                                    content = "%"
                                 }
                             }
                             imageTextInfoRight {
                                 type = 2
+                                picInfo {
+                                    type = 1
+                                    pic = picRight
+                                }
                                 textInfo {
-                                    // The island right column only renders title, not content.
-                                    title = contentText
+                                    title = rightBatteryText
+                                    content = "%"
                                 }
                             }
                         }
@@ -255,9 +287,19 @@ object MiBluetoothToastHook : HookContext() {
                     android.os.Process.myUserHandle()
                 )
 
-                // The floating island is 10086 (see the focusAction branch below):
-                // one shot on connect, cancelled after 5 seconds. 10003 stays as the
-                // persistent card + AOD carrier and never floats.
+                if (floatIsland) {
+                    // Retract the island by re-posting the SAME tag/id with
+                    // dismissIsland=true. Posting a notification without focus params
+                    // would delete the card and its AOD along with the island.
+                    val collapse = Runnable {
+                        islandCollapseRunnables.remove(address)
+                        if (!activeAddresses.contains(address)) return@Runnable
+                        val cached = notificationCache[address] ?: return@Runnable
+                        createPodsNotification(cached.first, context, cached.second)
+                    }
+                    islandCollapseRunnables[address] = collapse
+                    restoreHandler.postDelayed(collapse, ISLAND_FLOAT_MS)
+                }
             } catch (e: Exception) {
                 Log.e("HyperDrop", "Failed to create Pod Notification", e)
             }
@@ -269,6 +311,8 @@ object MiBluetoothToastHook : HookContext() {
                 activeAddresses.remove(address)
                 notificationCache.remove(address)
                 restoreRunnables.remove(address)?.let { restoreHandler.removeCallbacks(it) }
+                islandCollapseRunnables.remove(address)?.let { restoreHandler.removeCallbacks(it) }
+                islandFloatUntil.remove(address)
                 if (address.isNotEmpty()) {
                     val notificationManager = context.getSystemService("notification") as NotificationManager
                     notificationManager.cancel("BTHeadset$address", 10003)
@@ -295,22 +339,14 @@ object MiBluetoothToastHook : HookContext() {
                 when (p1?.action) {
                     focusAction,
                     "cythen.hyperdrop.action.sendstrongtoast" -> {
-                        val batteryParams = p1.getParcelableExtra("batteryParams", BatteryParams::class.java)
-                            ?: return
-                        // AOD + the persistent card stay on 10003, but the island is a
-                        // short-lived 10086 carrier again. On this ROM the card's
-                        // dismissIsland=true suppresses its own island float entirely,
-                        // while the card's param_island still prevents HyperOS from
-                        // adding a default permanent summary capsule. FocusIslandUtil
-                        // auto-cancels 10086 after 5s so the island is temporary and
-                        // AOD keeps riding the card.
-                        val islandShown = FocusIslandUtil.showBatteryIsland(
-                            receiverCtx,
-                            prefs,
-                            batteryParams,
-                            p1.getStringExtra("address").orEmpty(),
-                        )
-                        Log.i("HyperDrop-Island", "temporary island shown=$islandShown")
+                        if (p1.getParcelableExtra("batteryParams", BatteryParams::class.java) == null) return
+                        // Emitted once per real connection. Clearing the latches lets the
+                        // next card post float the island again; DeviceSession posts the
+                        // card right after this broadcast.
+                        val islandAddress = p1.getStringExtra("address").orEmpty()
+                        islandFloatUntil.remove(islandAddress)
+                        islandCollapseRunnables.remove(islandAddress)
+                        Log.i("HyperDrop-Island", "connect island armed address=$islandAddress")
                     }
                     "com.android.bluetooth.headset.notification.cancle" -> {
                         val device = p1.getParcelableExtra(
