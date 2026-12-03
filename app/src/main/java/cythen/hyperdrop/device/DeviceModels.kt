@@ -403,13 +403,21 @@ object DeviceModels {
         // prompt tone + dual-device connection, and has NO codec (LHDC/LC3/LDAC) settings.
         inferred(
             "space_travel_2", "Space Travel 2", listOf("spacetravel2", "st2"), "space_travel_2",
-            gain = gainReversed, promptTone = true, dualConnection = true, verified = true,
-            batteryForm = BatteryForm.TWS_TWO_WAY,
+            gain = gainReversed, promptTone = true, dualConnection = true,
+            verified = true, batteryForm = BatteryForm.TWS_TWO_WAY,
         ),
-        // Space Travel 2 Ultra: MoonEar only records "verified working" with no control
-        // command data and unpublished protocol. Keep conservative capabilities and treat
-        // as protocol-inferred until real control mappings are known.
-        inferred("space_travel_2_ultra", "MOONDROP Space Travel 2 Ultra", listOf("spacetravel2ultra"), "space_travel_2_ultra", gain = gainReversed),
+        // Space Travel 2 Ultra: real name "Space Travel 2 Ultra", real-device verified.
+        // 2026-12-03 log 220630 confirms AUDIO_CURATION ANC, reversed gain, prompt tone,
+        // dual device, two battery cells [1,2] -> TWS_TWO_WAY, and LDAC: GET 20 02 answers
+        // 21 02 00 (LDAC present, state OFF at capture), while LHDC 20 05 and LC3 20 01
+        // are never answered. As a verified model its codec set is declared explicitly in
+        // the archive; a runtime OFF state is not itself evidence of a codec.
+        inferred(
+            "space_travel_2_ultra", "Space Travel 2 Ultra",
+            listOf("spacetravel2ultra"), "space_travel_2_ultra",
+            gain = gainReversed, promptTone = true, dualConnection = true, ldac = true,
+            verified = true, batteryForm = BatteryForm.TWS_TWO_WAY,
+        ),
         inferred("susanoo_tws", "SUSANOO TWS", listOf("susanoo"), "susanoo_tws"),
         // ZZZ-ANGELS-OWS (A-Z 联名耳夹) is the same hardware family as Pill (its base model);
         // HyperEars confirms both share one GAIA subset. Reuses the Pill archives verbatim.

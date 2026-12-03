@@ -19,6 +19,7 @@ import cythen.hyperdrop.config.DeviceImageCatalog
 import cythen.hyperdrop.config.PodImagePrefs
 import cythen.hyperdrop.device.DeviceModels
 import cythen.hyperdrop.hook.Log
+import cythen.hyperdrop.utils.SystemApisUtils.notifyAsUser
 import cythen.hyperdrop.utils.miuiStrongToast.data.BatteryParams
 
 /**
@@ -36,7 +37,7 @@ object FocusIslandUtil {
     private const val CHANNEL_ID = "hyperdrop_focus_island_v2"
     private const val CHANNEL_NAME = "HyperDrop Focus Island"
     private const val NOTIFICATION_ID = 10086
-    private const val DISMISS_DELAY_MS = 4_000L
+    private const val DISMISS_DELAY_MS = 5_000L
 
     @Volatile
     private var lastShownAt = 0L
@@ -51,7 +52,7 @@ object FocusIslandUtil {
             val leftConnected = batteryParams.left?.isConnected == true
             val rightConnected = batteryParams.right?.isConnected == true
             if (!leftConnected && !rightConnected) {
-                Log.d(TAG, "skip island: no connected ear")
+                Log.i(TAG, "skip island: no connected ear")
                 return false
             }
 
@@ -164,13 +165,15 @@ object FocusIslandUtil {
                 .addExtras(extras)
                 .build()
 
-            nm.notify(NOTIFICATION_ID, notification)
+            // ISLAND.md: focus notifications must be published for the current user;
+            // a missing/invalid user makes SystemUI drop the island data (appUid=-1).
+            nm.notifyAsUser(null, NOTIFICATION_ID, notification, android.os.Process.myUserHandle())
             lastShownAt = now
             Handler(Looper.getMainLooper()).postDelayed({
                 runCatching { nm.cancel(NOTIFICATION_ID) }
             }, DISMISS_DELAY_MS)
 
-            Log.d(TAG) { "Focus Island shown L=$leftText R=$rightText package=${context.packageName}" }
+            Log.i(TAG) { "Focus Island shown L=$leftText R=$rightText package=${context.packageName}" }
             return true
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to show Focus Island", e)

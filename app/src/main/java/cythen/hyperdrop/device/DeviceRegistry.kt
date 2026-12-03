@@ -43,12 +43,14 @@ object DeviceRegistry {
     private val observedFeatures = HashMap<String, Set<Int>>()
 
     /**
-     * Per-device codecs proven at runtime by a codec-state report that said ON. The
+     * Per-device codecs proven at runtime by an answer to their per-codec GET. The
      * GET_SUPPORTED_FEATURES list only says "codec control exists" (feature 16) and
-     * cannot tell LC3/LDAC/LHDC apart, and a per-codec GET answers 0 both for a codec
-     * the device has switched off and for a codec it does not have at all — so only an
-     * ON state is evidence (see [recordObservedCodec]). Observation opens a capability
-     * on an inferred model, never closes a declared one.
+     * cannot tell LC3/LDAC/LHDC apart. A per-codec GET *answer* (0x21 0x01/0x02/0x05)
+     * proves the codec exists; the value carried in the answer is the current switch
+     * state (ON/OFF), not support — a device reports state 0 for a codec it has but
+     * has switched off. Only no answer / an ERROR means the codec is absent.
+     *
+     * Observation opens a capability on an inferred model, never closes a declared one.
      */
     enum class ObservedCodec { LC3, LDAC, LHDC }
 
@@ -112,22 +114,21 @@ object DeviceRegistry {
     }
 
     /**
-     * Record a codec-state report for [deviceName]. Two rules keep a codec switch from
-     * appearing on hardware that does not have the codec:
+     * Record that the device answered a per-codec GET for [deviceName]. [answered] means
+     * the GET produced a real answer — the value's ON/OFF is only the current switch
+     * state, NOT whether the codec exists: any answer — including state 0/OFF — proves
+     * support, so a codec that is present but currently switched off still gets its
+     * switch. No answer / ERROR means absent.
      *
-     * 1. Only an ON state ([enabled]) is evidence. A state of 0 is ambiguous, and taking
-     *    it as support showed LC3 / LDAC switches on the LHDC-only PUDDING, whose firmware
-     *    answers those GETs as well.
-     * 2. A verified profile's codec set was confirmed on a real unit and is final. Only
-     *    inferred and unknown models learn codecs from observation, because firmware may
-     *    also answer ON for a codec the hardware lacks (e.g. LHDC-only PUDDING still answers
-     *    the LC3/LDAC GETs). Verified models must declare codecs explicitly in their archive
-     *    instead — a runtime ON cannot safely override that real-unit decision.
+     * A verified profile's codec set was confirmed on a real unit and is final; it must
+     * declare codecs explicitly in its archive and ignores observation. This keeps the
+     * LHDC-only PUDDING from showing LC3/LDAC just because its firmware answers those
+     * GETs. Inferred and unknown models learn codecs from these answers.
      *
      * Observations accumulate for the session; they never close a declared codec.
      */
-    fun recordObservedCodec(deviceName: String, codec: ObservedCodec, enabled: Boolean) {
-        if (!enabled) return
+    fun recordObservedCodec(deviceName: String, codec: ObservedCodec, answered: Boolean) {
+        if (!answered) return
         if (profileFor(deviceName).verified) return
         val key = featureKey(deviceName)
         observedCodecs[key] = observedCodecs[key].orEmpty() + codec
@@ -195,8 +196,8 @@ object DeviceRegistry {
         val observed = snapshot?.features?.keys ?: observedFeatures[key].orEmpty()
         val base = resolveCapabilities(declared, observed, profile.verified)
         val codecs = observedCodecs[key].orEmpty()
-        // A confirmed ON codec report opens exactly that codec; never closes a declared one.
-        // [recordObservedCodec] already dropped OFF reports and verified models.
+        // Any answered codec GET opens exactly that codec; never closes a declared one.
+        // [recordObservedCodec] already dropped non-answers and ignored verified models.
         val withCodecs = base.copy(
             lc3Supported = base.lc3Supported || codecs.contains(ObservedCodec.LC3),
             ldacSupported = base.ldacSupported || codecs.contains(ObservedCodec.LDAC),

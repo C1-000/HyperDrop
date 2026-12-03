@@ -45,7 +45,7 @@ object SystemApisUtils {
         return callMethod(this, "setMetadata", key, value) as Boolean
     }
 
-    fun NotificationManager.notifyAsUser(tag: String, id: Int, notification: Notification, userHandle: UserHandle) {
+    fun NotificationManager.notifyAsUser(tag: String?, id: Int, notification: Notification, userHandle: UserHandle) {
         callMethod(this, "notifyAsUser", tag, id, notification, userHandle)
     }
 

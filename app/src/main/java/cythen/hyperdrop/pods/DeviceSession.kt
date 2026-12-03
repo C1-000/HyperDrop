@@ -309,25 +309,31 @@ class DeviceSession {
         }
     }
 
-    private fun changeUILhdc(enabled: Boolean) {
+    private fun changeUILhdc(enabled: Boolean, answered: Boolean = false) {
         sendAppStatusBroadcast(OppoPodsAction.ACTION_LHDC_CHANGED) {
             putExtra("enabled", enabled)
+            // "supported" is set only when a genuine per-codec GAIA answer arrived. The
+            // app process uses it to learn codec support; the ON/OFF value is only the
+            // current switch state and must not be read as support.
+            putExtra("supported", answered)
             // Carry the Bluetooth name so the App process can attribute the codec
             // observation to the same device key it passes to detectDeviceCapabilities.
             putExtra("device_name", deviceName())
         }
     }
 
-    private fun changeUILc3(enabled: Boolean) {
+    private fun changeUILc3(enabled: Boolean, answered: Boolean = false) {
         sendAppStatusBroadcast(OppoPodsAction.ACTION_LC3_CHANGED) {
             putExtra("enabled", enabled)
+            putExtra("supported", answered)
             putExtra("device_name", deviceName())
         }
     }
 
-    private fun changeUILdac(enabled: Boolean) {
+    private fun changeUILdac(enabled: Boolean, answered: Boolean = false) {
         sendAppStatusBroadcast(OppoPodsAction.ACTION_LDAC_CHANGED) {
             putExtra("enabled", enabled)
+            putExtra("supported", answered)
             putExtra("device_name", deviceName())
         }
     }
@@ -1265,16 +1271,16 @@ class DeviceSession {
                 ) {
                     Log.i(TAG, "LHDC: ignoring transient OFF during reconnect grace")
                 } else {
-                    // Only an ON state is evidence of the codec; DeviceRegistry also
-                    // ignores observation for verified models.
+                    // Any GAIA answer proves the codec exists; report.enabled is only the
+                    // current switch state. DeviceRegistry also ignores verified models.
                     DeviceRegistry.recordObservedCodec(
                         deviceName(),
                         DeviceRegistry.ObservedCodec.LHDC,
-                        report.enabled,
+                        true,
                     )
                     currentLhdcEnabled = report.enabled
                     lhdcWriteGraceUntilMs = 0L
-                    changeUILhdc(report.enabled)
+                    changeUILhdc(report.enabled, answered = true)
                     Log.i(TAG) { "LHDC: ${report.enabled} raw=${payload.toHexString(HexFormat.UpperCase)}" }
                 }
             }
@@ -1287,16 +1293,16 @@ class DeviceSession {
                 ) {
                     Log.i(TAG, "LC3: ignoring transient OFF during reconnect grace")
                 } else {
-                    // Only an ON state is evidence of the codec; DeviceRegistry also
-                    // ignores observation for verified models.
+                    // Any GAIA answer proves the codec exists; report.enabled is only the
+                    // current switch state. DeviceRegistry also ignores verified models.
                     DeviceRegistry.recordObservedCodec(
                         deviceName(),
                         DeviceRegistry.ObservedCodec.LC3,
-                        report.enabled,
+                        true,
                     )
                     currentLc3Enabled = report.enabled
                     lc3WriteGraceUntilMs = 0L
-                    changeUILc3(report.enabled)
+                    changeUILc3(report.enabled, answered = true)
                     Log.i(TAG) { "LC3: ${report.enabled} raw=${payload.toHexString(HexFormat.UpperCase)}" }
                 }
             }
@@ -1308,16 +1314,16 @@ class DeviceSession {
                 ) {
                     Log.i(TAG, "LDAC: ignoring transient OFF during reconnect grace")
                 } else {
-                    // Only an ON state is evidence of the codec; DeviceRegistry also
-                    // ignores observation for verified models.
+                    // Any GAIA answer proves the codec exists; report.enabled is only the
+                    // current switch state. DeviceRegistry also ignores verified models.
                     DeviceRegistry.recordObservedCodec(
                         deviceName(),
                         DeviceRegistry.ObservedCodec.LDAC,
-                        report.enabled,
+                        true,
                     )
                     currentLdacEnabled = report.enabled
                     ldacWriteGraceUntilMs = 0L
-                    changeUILdac(report.enabled)
+                    changeUILdac(report.enabled, answered = true)
                     Log.i(TAG) { "LDAC: ${report.enabled} raw=${payload.toHexString(HexFormat.UpperCase)}" }
                 }
             }

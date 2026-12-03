@@ -22,8 +22,8 @@ android {
         applicationId = "cythen.hyperdrop"
         minSdk = 35
         targetSdk = 36
-        versionCode = 40
-        versionName = "1.2.3fix1"
+        versionCode = 41
+        versionName = "1.2.4"
         buildConfigField("long", "BUILD_TIMESTAMP", System.currentTimeMillis().toString())
     }
 
@@ -38,7 +38,10 @@ android {
         }
         release {
             isMinifyEnabled = true
-            isShrinkResources = true
+            // ISLAND.md: resource shrinking strips R.string values fetched from the
+            // hook process, crashing createPodsNotification before focus extras are
+            // attached (the island then never renders).
+            isShrinkResources = false
             isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

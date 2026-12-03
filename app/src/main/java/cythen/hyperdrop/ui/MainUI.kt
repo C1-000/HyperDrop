@@ -371,8 +371,11 @@ fun MainUI(
                         val codecEnabled = p1.getBooleanExtra("enabled", lhdcEnabled.value)
                         lhdcEnabled.value = codecEnabled
                         pending.lhdc.value = false
-                        p1.getStringExtra("device_name")?.let { name ->
-                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LHDC, codecEnabled)
+                        // "supported" is set only on a genuine GAIA codec answer; the
+                        // ON/OFF value is just the switch state and is not support.
+                        val supported = p1.getBooleanExtra("supported", false)
+                        if (supported) p1.getStringExtra("device_name")?.let { name ->
+                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LHDC, true)
                         }
                     }
 
@@ -380,8 +383,9 @@ fun MainUI(
                         val codecEnabled = p1.getBooleanExtra("enabled", lc3Enabled.value)
                         lc3Enabled.value = codecEnabled
                         pending.lc3.value = false
-                        p1.getStringExtra("device_name")?.let { name ->
-                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, codecEnabled)
+                        val supported = p1.getBooleanExtra("supported", false)
+                        if (supported) p1.getStringExtra("device_name")?.let { name ->
+                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, true)
                         }
                     }
 
@@ -389,8 +393,9 @@ fun MainUI(
                         val codecEnabled = p1.getBooleanExtra("enabled", ldacEnabled.value)
                         ldacEnabled.value = codecEnabled
                         pending.ldac.value = false
-                        p1.getStringExtra("device_name")?.let { name ->
-                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, codecEnabled)
+                        val supported = p1.getBooleanExtra("supported", false)
+                        if (supported) p1.getStringExtra("device_name")?.let { name ->
+                            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, true)
                         }
                     }
 

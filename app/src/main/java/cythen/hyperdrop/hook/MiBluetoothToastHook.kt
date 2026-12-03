@@ -18,6 +18,7 @@ import android.graphics.drawable.Icon
 import android.os.Bundle
 import com.xzakota.hyper.notification.focus.FocusNotification
 import cythen.hyperdrop.utils.FocusIslandUtil
+import cythen.hyperdrop.utils.SystemApisUtils.notifyAsUser
 import cythen.hyperdrop.utils.PodImageLoader
 import cythen.hyperdrop.config.ConfigManager
 import cythen.hyperdrop.utils.miuiStrongToast.data.BatteryParams
@@ -136,15 +137,11 @@ object MiBluetoothToastHook : HookContext() {
                 val aodText = aodParts.joinToString(" | ")
                 val focusExtras = FocusNotification.buildV3 {
                     val logo = createPicture("key_headset", headsetIcon)
-                    // AOD rides this persistent card: the focus session lives as long as
-                    // the card, so AOD survives screen on/off cycles.
-                    //
-                    // The island block MUST be present (fix6 on-device): with no
-                    // param_island at all HyperOS adds a default *permanent* summary
-                    // capsule that never goes away. Giving bigIslandArea only (no
-                    // smallIslandArea = no summary-state content) plus dismissIsland
-                    // makes the island pop and retreat by itself. enableFloat stays
-                    // false so battery updates never re-float it (MiuixMoondrop form).
+                    // 10003 is only the persistent card + AOD carrier. Its island block
+                    // exists so HyperOS does not add a default permanent capsule, but
+                    // dismissIsland keeps it from floating. The floating island is the
+                    // separate 10086 carrier (left/right ear art + battery), shown once
+                    // on connect and cancelled after 5 seconds.
                     enableFloat = false
                     ticker = alias ?: ""
                     updatable = true
@@ -230,10 +227,8 @@ object MiBluetoothToastHook : HookContext() {
                         }
                     }
                 }
-                Log.d("HyperDrop", "focus param: ${focusExtras?.getString("miui.focus.param")}")
-                notificationManager.notify(
-                    "BTHeadset$address",
-                    10003,
+                Log.i("HyperDrop", "focus param: ${focusExtras?.getString("miui.focus.param")}")
+                fun buildNotification(extras: android.os.Bundle?): Notification =
                     Notification.Builder(context, "BTHeadset$address")
                         .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                         .setWhen(0L)
@@ -248,13 +243,21 @@ object MiBluetoothToastHook : HookContext() {
                         .setContentIntent(pendingIntent)
                         .setDeleteIntent(deleteIntent(context, bluetoothDevice))
                         .setColor(context.getColor(system_notification_accent_color))
-                        .apply { focusExtras?.let { addExtras(it) } }
+                        .apply { extras?.let { addExtras(it) } }
                         .setVisibility(Notification.VISIBILITY_PUBLIC)
                         .build()
+
+                // ISLAND.md: focus notifications MUST be posted for the current user.
+                // UserHandle.ALL resolves to appUid=-1 in SystemUI and the island data
+                // is discarded, leaving only a plain notification icon.
+                notificationManager.notifyAsUser(
+                    "BTHeadset$address", 10003, buildNotification(focusExtras),
+                    android.os.Process.myUserHandle()
                 )
-                // Plain notify() matches every proven-working island: the old 10086
-                // carrier floated via notify(), while notifyAsUser(UserHandle.ALL)
-                // never floated on HyperOS phones.
+
+                // The floating island is 10086 (see the focusAction branch below):
+                // one shot on connect, cancelled after 5 seconds. 10003 stays as the
+                // persistent card + AOD carrier and never floats.
             } catch (e: Exception) {
                 Log.e("HyperDrop", "Failed to create Pod Notification", e)
             }
@@ -299,14 +302,15 @@ object MiBluetoothToastHook : HookContext() {
                         // dismissIsland=true suppresses its own island float entirely,
                         // while the card's param_island still prevents HyperOS from
                         // adding a default permanent summary capsule. FocusIslandUtil
-                        // auto-cancels 10086 after 4s so the island is temporary and
+                        // auto-cancels 10086 after 5s so the island is temporary and
                         // AOD keeps riding the card.
-                        FocusIslandUtil.showBatteryIsland(
+                        val islandShown = FocusIslandUtil.showBatteryIsland(
                             receiverCtx,
                             prefs,
                             batteryParams,
                             p1.getStringExtra("address").orEmpty(),
                         )
+                        Log.i("HyperDrop-Island", "temporary island shown=$islandShown")
                     }
                     "com.android.bluetooth.headset.notification.cancle" -> {
                         val device = p1.getParcelableExtra(

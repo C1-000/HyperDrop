@@ -92,10 +92,10 @@ class DeviceCapabilitiesTest {
         assertEquals("fallback", DeviceModels.match("MOONDROP something new")?.id)
         // Non-MOONDROP name is not a supported device.
         assertNull(DeviceModels.match("Some random headphones"))
-        // 17 verified = 6 MoonEar + MIRAGE + 7 Pill family + ZZZ-ANGELS-OWS + Robin
-        // + Ultrasonic (real-device log 2026-12-03). Space Travel 2 Ultra stays inferred.
-        assertEquals(17, DeviceModels.models.count { it.verified })
-        listOf("golden_ages", "golden_ages_2", "space_travel_2",
+        // 18 verified = 6 MoonEar + MIRAGE + 7 Pill family + ZZZ-ANGELS-OWS + Robin
+        // + Ultrasonic + Space Travel 2 Ultra (real-device logs 2026-12-03).
+        assertEquals(18, DeviceModels.models.count { it.verified })
+        listOf("golden_ages", "golden_ages_2", "space_travel_2", "space_travel_2_ultra",
             "moondrop_u_c_t_s", "me_163_komet_moca", "pudding", "mirage",
             "pills", "laplace_oba", "pandaer_open_air_pill",
             "pill_gotoh_hitori", "pill_ijichi_nijika", "pill_kita_ikuyo",
@@ -122,7 +122,9 @@ class DeviceCapabilitiesTest {
         assertEquals(2, ga2.ancModes.size)
         assertTrue(ga2.ancModes.all { it.mode.isNoiseCancellation() })
         // Space Travel 2: reversed gain, no spatial, no LED; prompt tone + dual-device
-        // connection are real-hardware verified; there are NO codec (LHDC/LC3/LDAC) controls.
+        // connection are real-hardware verified. User-corrected 2026-12-03 (log 220630):
+        // User-corrected 2026-12-03: Space Travel 2 has NO codec support (the 20 02 GET
+        // in the log belongs to the Ultra, not this model). Gain/prompt/dual are real.
         val st2Profile = DeviceRegistry.profileFor("Space Travel 2")
         assertEquals("Space Travel 2", st2Profile.displayName)
         val st2 = DeviceRegistry.detectDeviceCapabilities("MOONDROP Space Travel 2")
@@ -134,6 +136,20 @@ class DeviceCapabilitiesTest {
         assertFalse(st2.lhdcSupported)
         assertFalse(st2.lc3Supported)
         assertFalse(st2.ldacSupported)
+        // Space Travel 2 Ultra: real name "Space Travel 2 Ultra", real-device verified.
+        // 2026-12-03 log 220630 confirms the same control set as Space Travel 2
+        // (AUDIO_CURATION ANC, reversed gain, prompt tone, dual device, two battery cells
+        // [1,2] -> TWS_TWO_WAY) plus LDAC. Verified so its codec set comes from the archive.
+        val ultraProfile = DeviceRegistry.profileFor("MOONDROP Space Travel 2 Ultra")
+        assertTrue(ultraProfile.verified)
+        val ultra = DeviceRegistry.detectDeviceCapabilities("MOONDROP Space Travel 2 Ultra")
+        assertTrue(ultra.gainSupported)
+        assertTrue(ultra.promptToneSupported)
+        assertTrue(ultra.dualConnectionSupported)
+        assertTrue(ultra.ldacSupported)
+        assertFalse(ultra.lhdcSupported)
+        assertFalse(ultra.lc3Supported)
+        assertEquals(BatteryForm.TWS_TWO_WAY, ultra.batteryForm)
         // Space Travel 2 / Ultrasonic: user-corrected — no wind-noise level. They use the
         // conservative three-state default (OFF/ANC/TRANSPARENCY), so the strength picker
         // shows only basic ANC with no 抗风噪 level.
@@ -210,9 +226,9 @@ class DeviceCapabilitiesTest {
     }
 
     @Test
-    fun `model catalogue has 45 unique image keys with seventeen verified`() {
+    fun `model catalogue has 45 unique image keys with eighteen verified`() {
         assertEquals(45, DeviceModels.models.size)
-        assertEquals(17, DeviceModels.models.count { it.verified })
+        assertEquals(18, DeviceModels.models.count { it.verified })
         val keys = DeviceModels.models.map { it.imageKey }
         assertEquals("imageKey must be unique", keys.size, keys.toSet().size)
         // Every imageKey except the deliberate fallback resolves to a bundled set.
@@ -396,17 +412,17 @@ class DeviceCapabilitiesTest {
         assertFalse(coarseOnly.lc3Supported)
         assertFalse(coarseOnly.ldacSupported)
 
-        // A confirmed per-codec ON report opens exactly that codec, on the matching key.
+        // A per-codec GET answer opens exactly that codec, on the matching key.
         val name = "MOONDROP codec probe test"
         DeviceRegistry.clearObservedFeatures(name)
         assertFalse(DeviceRegistry.detectDeviceCapabilities(name).lc3Supported)
-        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, enabled = true)
+        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, answered = true)
         val observed = DeviceRegistry.detectDeviceCapabilities(name)
         assertTrue(observed.lc3Supported)
         assertFalse(observed.ldacSupported)
         assertFalse(observed.lhdcSupported)
-        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = true)
-        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LHDC, enabled = true)
+        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, answered = true)
+        DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LHDC, answered = true)
         val all = DeviceRegistry.detectDeviceCapabilities(name)
         assertTrue(all.lc3Supported)
         assertTrue(all.ldacSupported)
@@ -417,26 +433,25 @@ class DeviceCapabilitiesTest {
     }
 
     @Test
-    fun `a codec state of OFF is not evidence that the codec exists`() {
-        // PUDDING's firmware answers the LC3 / LDAC GETs with 0 although the hardware is
-        // LHDC-only: 0 means both "supported but switched off" and "no such codec", so it
-        // must not open a codec switch on a model that does not declare one.
+    fun `a codec GET answer proves support regardless of the ON OFF state`() {
+        // The ON/OFF value in a codec GET answer is the current switch state, NOT support.
+        // A codec the device has but has switched off answers state 0 and must still show
+        // its switch on an inferred model. Only no answer / ERROR means absent.
         val name = "MOONDROP codec off probe"
         DeviceRegistry.clearObservedFeatures(name)
         try {
-            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, enabled = false)
-            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = false)
-            val off = DeviceRegistry.detectDeviceCapabilities(name)
-            assertFalse(off.lc3Supported)
-            assertFalse(off.ldacSupported)
-            assertFalse(off.lhdcSupported)
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, answered = false)
+            val noAnswer = DeviceRegistry.detectDeviceCapabilities(name)
+            assertFalse(noAnswer.lc3Supported)
+            assertFalse(noAnswer.ldacSupported)
+            assertFalse(noAnswer.lhdcSupported)
 
-            // The same model still learns a codec from an ON report.
-            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = true)
-            val on = DeviceRegistry.detectDeviceCapabilities(name)
-            assertTrue(on.ldacSupported)
-            assertFalse(on.lc3Supported)
-            assertFalse(on.lhdcSupported)
+            // A state-0 (OFF) answer is still an answer: the codec exists.
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, answered = true)
+            val offButSupported = DeviceRegistry.detectDeviceCapabilities(name)
+            assertTrue(offButSupported.ldacSupported)
+            assertFalse(offButSupported.lc3Supported)
+            assertFalse(offButSupported.lhdcSupported)
         } finally {
             DeviceRegistry.clearObservedFeatures(name)
         }
@@ -451,8 +466,8 @@ class DeviceCapabilitiesTest {
         DeviceRegistry.clearObservedFeatures(name)
         try {
             assertTrue(DeviceRegistry.profileFor(name).verified)
-            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, enabled = true)
-            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = true)
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LC3, answered = true)
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, answered = true)
             val caps = DeviceRegistry.detectDeviceCapabilities(name)
             assertFalse(caps.lc3Supported)
             assertFalse(caps.ldacSupported)
@@ -463,15 +478,15 @@ class DeviceCapabilitiesTest {
     }
 
     @Test
-    fun `an inferred catalogue model gains a codec only from an ON report`() {
+    fun `an inferred catalogue model gains a codec only from a GET answer`() {
         val name = "MOONDROP EDGE"
         DeviceRegistry.clearObservedFeatures(name)
         try {
             assertTrue(DeviceRegistry.isSupported(name))
             assertFalse(DeviceRegistry.profileFor(name).verified)
-            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = false)
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, answered = false)
             assertFalse(DeviceRegistry.detectDeviceCapabilities(name).ldacSupported)
-            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, enabled = true)
+            DeviceRegistry.recordObservedCodec(name, DeviceRegistry.ObservedCodec.LDAC, answered = true)
             assertTrue(DeviceRegistry.detectDeviceCapabilities(name).ldacSupported)
         } finally {
             DeviceRegistry.clearObservedFeatures(name)
@@ -598,6 +613,7 @@ class DeviceCapabilitiesTest {
         assertTrue(caps.dualConnectionSupported)
         assertFalse(caps.lhdcSupported)
         assertFalse(caps.lc3Supported)
+        // User-corrected 2026-12-03: Space Travel 2 has no codec support at all.
         assertFalse(caps.ldacSupported)
     }
 
