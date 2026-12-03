@@ -12,7 +12,7 @@
 
 ### 连上之后的握手
 
-顺序与官方 app 相同（`pods/gaia/GaiaHandshake.kt`，细节和证据见 `docs/OFFICIAL_APP_FULL_CHAIN.md`）：
+顺序与官方 app 相同（`pods/gaia/GaiaHandshake.kt`，细节和证据见 `OFFICIAL_APP_FULL_CHAIN.md`）：
 
 | 步骤 | 发送 | 期望的应答 | 超时 |
 |---|---|---|---|
