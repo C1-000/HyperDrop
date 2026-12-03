@@ -646,11 +646,9 @@ class DeviceSession {
             sendExternalPodsStatusBroadcast(OppoPodsAction.ACTION_PODS_CONNECTED) {
                 putExtra("device_name", mDevice.name ?: cachedDeviceName)
             }
-            // Island mode decides which island is allowed: none disables both,
-            // official leaves only the ROM headset island, module shows this one.
-            if (ConfigManager.islandMode() == ConfigManager.ISLAND_MODE_MODULE) {
-                MiuiStrongToastUtil.showPodsBatteryToastByMiuiBt(mContext!!, batteryParams, mDevice)
-            }
+            // Original behaviour: emit the temporary module island once per real
+            // connection, independent of the island-mode preference.
+            MiuiStrongToastUtil.showPodsBatteryToastByMiuiBt(mContext!!, batteryParams, mDevice)
             mShowedConnectedToast = true
         }
         MiuiStrongToastUtil.showPodsNotificationByMiuiBt(mContext!!, batteryParams, mDevice)
