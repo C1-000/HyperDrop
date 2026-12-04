@@ -159,7 +159,6 @@ fun MainUI(
     val yieldToOfficialApp = remember { mutableStateOf(appConfig.yieldToOfficialApp) }
     val fakeDeviceId = remember { mutableStateOf(appConfig.fakeDeviceId) }
     val islandMode = remember { mutableStateOf(appConfig.islandMode) }
-    val islandShowTimings = remember { mutableStateOf(appConfig.islandShowTimings) }
     val spatialAudioMode = remember { mutableStateOf(prefs.getInt("spatial_audio_mode", ConfigManager.SPATIAL_AUDIO_OFF)) }
     val eqPreset = remember { mutableStateOf(-1) }
     val earphonePrefs = remember { mutableStateOf(PodImagePrefs.load(prefs)) }
@@ -910,12 +909,6 @@ fun MainUI(
                     ConfigManager.updateIslandMode(prefs, xposedService, it)
                     broadcastConfigChanged(context, "com.android.bluetooth")
                     broadcastConfigChanged(context, "com.xiaomi.bluetooth")
-                },
-                islandShowTimings = islandShowTimings,
-                onIslandShowTimingsChange = {
-                    islandShowTimings.value = it
-                    ConfigManager.updateIslandShowTimings(prefs, xposedService, it)
-                    broadcastConfigChanged(context, "com.android.bluetooth")
                 },
                 appLanguage = appLanguage,
                 onAppLanguageChange = {

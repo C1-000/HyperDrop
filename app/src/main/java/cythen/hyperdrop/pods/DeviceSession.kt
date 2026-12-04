@@ -75,6 +75,13 @@ private const val QUICK_RECONNECT_ATTEMPTS = 2
 // GET_SUPPORTED_BATTERIES is answered at once by the firmware seen so far. If it stays
 // silent, the level query goes out with the model table's default battery ids instead.
 private const val BATTERY_IDS_WAIT_MS = 2_000L
+
+/**
+ * Delay before the opening battery probe. The connection toast must not wait for the
+ * GAIA feature handshake: its ACTIVATE step alone can burn several seconds on firmware
+ * that ignores REGISTER_NOTIFICATION, which is why the island used to pop ~4 s late.
+ */
+private const val EARLY_BATTERY_PROBE_DELAY_MS = 250L
 private const val DEFAULT_GAIN_LEVEL = 1 // medium (UI low/medium/high = 0/1/2)
 
 /** UI/system write actions that must not reach the earbuds while control is yielded. */
@@ -646,9 +653,15 @@ class DeviceSession {
             sendExternalPodsStatusBroadcast(OppoPodsAction.ACTION_PODS_CONNECTED) {
                 putExtra("device_name", mDevice.name ?: cachedDeviceName)
             }
-            // HyperOriG emits a Focus Island once for every real connection instead of
-            // depending on a hidden/legacy island preference. Keep that behaviour for PUDDING.
-            MiuiStrongToastUtil.showPodsBatteryToastByMiuiBt(mContext!!, batteryParams, mDevice)
+            // The temporary module island is a self-drawn focus notification, so it may
+            // only be emitted in ISLAND_MODE_MODULE. In ISLAND_MODE_OFFICIAL the native
+            // Xiaomi island is kept alive by BluetoothUpstreamHeadsetHook, and posting our
+            // own focus notification there would be a second writer for the same focus
+            // slot. ISLAND_MODE_MODULE also swallows the native island, so exactly one
+            // island exists in either mode.
+            if (ConfigManager.islandMode() == ConfigManager.ISLAND_MODE_MODULE) {
+                MiuiStrongToastUtil.showPodsBatteryToastByMiuiBt(mContext!!, batteryParams, mDevice)
+            }
             mShowedConnectedToast = true
         }
         MiuiStrongToastUtil.showPodsNotificationByMiuiBt(mContext!!, batteryParams, mDevice)
@@ -930,33 +943,6 @@ class DeviceSession {
         )
     }
 
-    private fun showIslandForWearStatusChange(previous: WearStatus, current: WearStatus) {
-        if (!::currentBatteryParams.isInitialized) return
-        val changedTimings = setOfNotNull(
-            islandShowTimingForChange(previous.left, current.left),
-            islandShowTimingForChange(previous.right, current.right),
-            islandShowTimingForChange(previous.case, current.case),
-        )
-        if (changedTimings.any { shouldShowIsland(it) }) {
-            MiuiStrongToastUtil.showPodsBatteryToastByMiuiBt(mContext ?: return, currentBatteryParams)
-        }
-    }
-
-    private fun shouldShowIsland(timing: Int): Boolean {
-        return ConfigManager.islandMode() == ConfigManager.ISLAND_MODE_MODULE &&
-                timing in ConfigManager.islandShowTimings()
-    }
-
-    private fun islandShowTimingForChange(previous: WearState?, current: WearState?): Int? {
-        if (previous == current) return null
-        return when (current) {
-            WearState.WEARING -> ConfigManager.ISLAND_SHOW_TIMING_WEARING
-            WearState.REMOVED -> ConfigManager.ISLAND_SHOW_TIMING_REMOVED
-            WearState.IN_CASE -> ConfigManager.ISLAND_SHOW_TIMING_IN_CASE
-            else -> null
-        }
-    }
-
     private fun connectRfcomm(initialDelayMs: Long = 0L) {
         connectionJob?.cancel()
         connectionJob = CoroutineScope(Dispatchers.IO).launch {
@@ -1005,6 +991,17 @@ class DeviceSession {
                 }
                 sendExternalPodsStatusBroadcast(OppoPodsAction.ACTION_PODS_CONNECTED) {
                     putExtra("device_name", mDevice.name ?: cachedDeviceName)
+                }
+
+                // Ask for the battery as soon as the transport is up instead of waiting for
+                // the opening sequence. Both consumers can read the same answer: the handshake
+                // inbox gets a non-blocking copy while the report is still parsed normally, so
+                // the island/notification appears within a few hundred ms of the connection.
+                CoroutineScope(Dispatchers.IO).launch {
+                    delay(EARLY_BATTERY_PROBE_DELAY_MS)
+                    if (!isConnected || socket == null) return@launch
+                    if (mShowedConnectedToast) return@launch
+                    queryBatterySequence()
                 }
 
                 // Every connection negotiates again and reads the feature list afresh
@@ -1094,8 +1091,9 @@ class DeviceSession {
         sendPacketSafe(frame(commandTable().queryLedState))
         delay(100)
         queryBatterySequence()
-        // Same moment as before for the battery toast: right after the last opening query.
-        mShowedConnectedToast = true
+        // Do NOT latch mShowedConnectedToast here: the battery report usually arrives
+        // after this point, and latching first would swallow the once-per-connection
+        // island entirely. The latch is only set when the island is actually emitted.
     }
 
     // No periodic RFCOMM polling. ANC changes are consumed from the earbud's GAIA
@@ -1857,8 +1855,7 @@ class DeviceSession {
         if (allowed(QtilFeature.BATTERY)) {
             queryBatterySequence()
         }
-        // Same moment as before for the battery toast: right after the last opening query.
-        mShowedConnectedToast = true
+        // Do NOT latch mShowedConnectedToast here either; see sendLegacyOpeningQueries().
     }
 
     fun disconnectAudio(context: Context, device: BluetoothDevice?) {
