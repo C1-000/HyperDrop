@@ -75,6 +75,13 @@ private const val QUICK_RECONNECT_ATTEMPTS = 2
 // GET_SUPPORTED_BATTERIES is answered at once by the firmware seen so far. If it stays
 // silent, the level query goes out with the model table's default battery ids instead.
 private const val BATTERY_IDS_WAIT_MS = 2_000L
+
+/**
+ * Delay before the opening battery probe. The connection toast must not wait for the
+ * GAIA feature handshake: its ACTIVATE step alone can burn several seconds on firmware
+ * that ignores REGISTER_NOTIFICATION, which is why the island used to pop ~4 s late.
+ */
+private const val EARLY_BATTERY_PROBE_DELAY_MS = 250L
 private const val DEFAULT_GAIN_LEVEL = 1 // medium (UI low/medium/high = 0/1/2)
 
 /** UI/system write actions that must not reach the earbuds while control is yielded. */
@@ -984,6 +991,17 @@ class DeviceSession {
                 }
                 sendExternalPodsStatusBroadcast(OppoPodsAction.ACTION_PODS_CONNECTED) {
                     putExtra("device_name", mDevice.name ?: cachedDeviceName)
+                }
+
+                // Ask for the battery as soon as the transport is up instead of waiting for
+                // the opening sequence. Both consumers can read the same answer: the handshake
+                // inbox gets a non-blocking copy while the report is still parsed normally, so
+                // the island/notification appears within a few hundred ms of the connection.
+                CoroutineScope(Dispatchers.IO).launch {
+                    delay(EARLY_BATTERY_PROBE_DELAY_MS)
+                    if (!isConnected || socket == null) return@launch
+                    if (mShowedConnectedToast) return@launch
+                    queryBatterySequence()
                 }
 
                 // Every connection negotiates again and reads the feature list afresh

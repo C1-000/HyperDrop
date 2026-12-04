@@ -8,14 +8,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import android.os.Handler
 import android.os.Looper
 import com.xzakota.hyper.notification.focus.FocusNotification
 import cythen.hyperdrop.BuildConfig
 import cythen.hyperdrop.R
-import cythen.hyperdrop.config.DeviceImageCatalog
 import cythen.hyperdrop.config.PodImagePrefs
 import cythen.hyperdrop.device.DeviceModels
 import cythen.hyperdrop.hook.Log
@@ -27,7 +26,8 @@ import cythen.hyperdrop.utils.miuiStrongToast.data.BatteryParams
  *
  * Keep this deliberately close to the working HyperOriG/OppoPods implementation:
  * - notification is created from the com.xiaomi.bluetooth process;
- * - images are decoded directly from the module APK, not through a content URI;
+ * - images come from the same loader the in-app pages use, so a picture the user
+ *   picked for this headset also shows up on the island;
  * - a fresh channel id avoids a stale/disabled channel left by older test builds;
  * - the island notification is short lived and has no normal notification card.
  */
@@ -39,14 +39,17 @@ object FocusIslandUtil {
     private const val NOTIFICATION_ID = 10086
     private const val DISMISS_DELAY_MS = 5_000L
 
+    /** The island renders the icon at ~40 dp; never ship a full-resolution photo over Binder. */
+    private const val ISLAND_ICON_MAX_PX = 128
+
     @Volatile
     private var lastShownAt = 0L
 
     fun showBatteryIsland(
         context: Context,
-        @Suppress("UNUSED_PARAMETER") prefs: SharedPreferences,
+        prefs: SharedPreferences,
         batteryParams: BatteryParams,
-        @Suppress("UNUSED_PARAMETER") address: String,
+        address: String,
     ): Boolean {
         try {
             val leftConnected = batteryParams.left?.isConnected == true
@@ -61,23 +64,21 @@ object FocusIslandUtil {
             val now = android.os.SystemClock.elapsedRealtime()
             if (now - lastShownAt < 700L) return true
 
-            val moduleContext = runCatching {
-                context.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
-            }.getOrElse {
-                Log.e(TAG, "createPackageContext failed for ${BuildConfig.APPLICATION_ID}", it)
-                return false
-            }
-
             val earphone = runCatching { PodImagePrefs.findOrLatest(prefs, address) }.getOrNull()
             val profile = earphone?.name?.let { DeviceModels.match(it) }
-            val art = profile?.let { DeviceImageCatalog.resolve(it.imageKey) }
-                ?: DeviceImageCatalog.DEFAULT
-            val leftBitmap = BitmapFactory.decodeResource(moduleContext.resources, art.left)
-            val rightBitmap = BitmapFactory.decodeResource(moduleContext.resources, art.right)
+            // The user's own left/right artwork wins, then the custom case image, then the
+            // built-in art of the matched model, then the generic drawables. Reading it here
+            // keeps the island and the in-app pages showing the same pictures.
+            val leftBitmap = scaleIslandIcon(PodImageLoader.loadIslandLeftBitmap(context, prefs, address))
+            val rightBitmap = scaleIslandIcon(PodImageLoader.loadIslandRightBitmap(context, prefs, address))
             if (leftBitmap == null || rightBitmap == null) {
                 Log.e(TAG) { "decode island icons failed left=$leftBitmap right=$rightBitmap" }
                 return false
             }
+
+            val displayName = earphone?.name?.takeIf { it.isNotBlank() }
+                ?: profile?.displayName
+                ?: "HyperDrop"
 
             val leftText = if (leftConnected) "${batteryParams.left!!.battery}" else "-"
             val rightText = if (rightConnected) "${batteryParams.right!!.battery}" else "-"
@@ -103,7 +104,7 @@ object FocusIslandUtil {
                 val picRight = createPicture("key_pic_right", rightIcon)
 
                 enableFloat = true
-                ticker = "MOONDROP Pudding"
+                ticker = displayName
                 tickerPic = picLeft
                 isShowNotification = false
 
@@ -134,7 +135,7 @@ object FocusIslandUtil {
                         }
                     }
                     shareData {
-                        title = "MOONDROP Pudding"
+                        title = displayName
                         content = contentText
                         shareContent = contentText
                     }
@@ -157,9 +158,9 @@ object FocusIslandUtil {
 
             val notification = Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                .setContentTitle("MOONDROP Pudding")
+                .setContentTitle(displayName)
                 .setContentText(contentText)
-                .setTicker("MOONDROP Pudding")
+                .setTicker(displayName)
                 .setContentIntent(popupIntent)
                 .setOnlyAlertOnce(true)
                 .addExtras(extras)
@@ -179,5 +180,15 @@ object FocusIslandUtil {
             Log.e(TAG, "Failed to show Focus Island", e)
             return false
         }
+    }
+
+    private fun scaleIslandIcon(bitmap: Bitmap?): Bitmap? {
+        if (bitmap == null) return null
+        val maxSide = maxOf(bitmap.width, bitmap.height)
+        if (maxSide <= ISLAND_ICON_MAX_PX) return bitmap
+        val scale = ISLAND_ICON_MAX_PX.toFloat() / maxSide
+        val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
+        val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, width, height, true)
     }
 }

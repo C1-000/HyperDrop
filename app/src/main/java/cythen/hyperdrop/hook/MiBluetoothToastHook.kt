@@ -11,7 +11,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import com.xzakota.hyper.notification.focus.FocusNotification
@@ -53,7 +55,6 @@ object MiBluetoothToastHook : HookContext() {
             val miheadset_notification_Box = context.resources.getIdentifier("miheadset_notification_Box", "string", "com.xiaomi.bluetooth")
             val miheadset_notification_LeftEar = context.resources.getIdentifier("miheadset_notification_LeftEar", "string", "com.xiaomi.bluetooth")
             val miheadset_notification_RightEar = context.resources.getIdentifier("miheadset_notification_RightEar", "string", "com.xiaomi.bluetooth")
-            val miheadset_notification_Disconnect = context.resources.getIdentifier("miheadset_notification_Disconnect", "string", "com.xiaomi.bluetooth")
             val system_notification_accent_color = context.resources.getIdentifier("system_notification_accent_color", "color", "android")
             if (bluetoothDevice == null) {
                 Log.e("HyperDrop", "createPodsNotification: btDevice null")
@@ -61,8 +62,6 @@ object MiBluetoothToastHook : HookContext() {
             }
             try {
                 val address: String = bluetoothDevice.address
-                // Keep the 10s swipe-restore cache; the island itself returns to
-                // the original short-lived 10086 carrier.
                 activeAddresses.add(address)
                 notificationCache[address] = bluetoothDevice to batteryParams
                 restoreRunnables.remove(address)?.let { restoreHandler.removeCallbacks(it) }
@@ -103,16 +102,6 @@ object MiBluetoothToastHook : HookContext() {
                 intent.putExtra("btData", bundle)
                 intent.putExtra("disconnect", "1")
                 intent.setIdentifier("BTHeadset$address")
-                val disconnectAction = Notification.Action(
-                    285737079,
-                    context.resources.getString(miheadset_notification_Disconnect),
-                    PendingIntent.getBroadcast(context, 0, intent, 201326592)
-                )
-                // 循环切换降噪模式，指定 package 确保广播路由到 com.android.bluetooth 进程
-                val ancCycleIntent = Intent(OppoPodsAction.ACTION_CYCLE_ANC)
-                ancCycleIntent.setPackage("com.android.bluetooth")
-                ancCycleIntent.setIdentifier("BTHeadset$address")
-                ancCycleIntent.putExtra("device_name", alias ?: bluetoothDevice.name ?: "")
                 val moduleContext = context.createPackageContext(
                     BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY
                 )
@@ -152,7 +141,7 @@ object MiBluetoothToastHook : HookContext() {
                     // exists so HyperOS does not add a default permanent capsule, but
                     // dismissIsland keeps it from floating. The floating island is the
                     // separate 10086 carrier (left/right ear art + battery), shown once
-                    // on connect and cancelled after a few seconds.
+                    // on connect and cancelled after 5 seconds.
                     enableFloat = false
                     ticker = alias ?: ""
                     updatable = true
@@ -196,39 +185,50 @@ object MiBluetoothToastHook : HookContext() {
                         }
                     }
 
-
-                    textButton {
-                        addActionInfo {
-                            val ancLabel = moduleContext.getString(R.string.cycle_anc)
-                            val ancAction = Notification.Action.Builder(
-                                Icon.createWithResource(context, android.R.drawable.ic_lock_silent_mode),
-                                ancLabel,
-                                PendingIntent.getBroadcast(context, 1, ancCycleIntent, 201326592)
-                            ).build()
-                            action = createAction("key_anc_cycle", ancAction)
-                            actionTitle = ancLabel
+                    // Single circular Close button on the right side of the card. The X is
+                    // stroke-drawn with round caps (Miuix close-glyph look) instead of the
+                    // Close.Regular fill path so the weight is directly controllable:
+                    // the Regular bar is ~0.038 * size, 0.055 * size is one notch bolder.
+                    // Bake the dark circle into the bitmap as well as setting actionBgColor:
+                    // some HyperOS builds ignore the JSON color field for type=0 actions.
+                    val closeSize = (20f * moduleContext.resources.displayMetrics.density).toInt()
+                        .coerceAtLeast(1)
+                    val closeKey = run {
+                        val closeBitmap = Bitmap.createBitmap(closeSize, closeSize, Bitmap.Config.ARGB_8888)
+                        val closeCanvas = Canvas(closeBitmap)
+                        val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = 0x66000000
                         }
+                        closeCanvas.drawCircle(closeSize / 2f, closeSize / 2f, closeSize / 2f, bgPaint)
+                        val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = android.graphics.Color.WHITE
+                            style = android.graphics.Paint.Style.STROKE
+                            strokeCap = android.graphics.Paint.Cap.ROUND
+                            strokeWidth = closeSize * 0.055f
+                        }
+                        val pad = closeSize * 0.34f
+                        closeCanvas.drawLine(pad, pad, closeSize - pad, closeSize - pad, strokePaint)
+                        closeCanvas.drawLine(closeSize - pad, pad, pad, closeSize - pad, strokePaint)
+                        createPicture("key_close", Icon.createWithBitmap(closeBitmap))
+                    }
+                    val disconnectParcel = Notification.Action.Builder(
+                        Icon.createWithResource(context, android.R.drawable.ic_delete),
+                        moduleContext.getString(R.string.notification_btn_disconnect),
+                        PendingIntent.getBroadcast(context, 2, intent, 201326592)
+                    ).build()
+                    actions {
                         addActionInfo {
-                            val disconnectLabel = moduleContext.getString(R.string.notification_btn_disconnect)
-                            val disconnectIntent = Intent("com.android.bluetooth.headset.notification").apply {
-                                putExtra("btData", bundle)
-                                putExtra("disconnect", "1")
-                                setIdentifier("BTHeadset$address")
-                            }
-                            val disconnectAction = Notification.Action.Builder(
-                                Icon.createWithResource(context, android.R.drawable.ic_delete),
-                                disconnectLabel,
-                                PendingIntent.getBroadcast(context, 2, disconnectIntent, 201326592)
-                            ).build()
-                            action = createAction("key_disconnect", disconnectAction)
-                            actionTitle = disconnectLabel
+                            type = 0
+                            actionBgColor = "#66000000"
+                            actionBgColorDark = "#66000000"
+                            actionIcon = closeKey
+                            actionIconDark = closeKey
+                            action = createAction("key_disconnect", disconnectParcel)
                         }
                     }
                 }
                 Log.i("HyperDrop", "focus param: ${focusExtras?.getString("miui.focus.param")}")
-                notificationManager.notifyAsUser(
-                    "BTHeadset$address",
-                    10003,
+                fun buildNotification(extras: android.os.Bundle?): Notification =
                     Notification.Builder(context, "BTHeadset$address")
                         .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                         .setWhen(0L)
@@ -236,22 +236,28 @@ object MiBluetoothToastHook : HookContext() {
                         .setOnlyAlertOnce(true)
                         .setContentTitle(alias)
                         .setContentText(contentText)
-                        // Keep the persistent card across manual swipes: the delete
-                        // broadcast has no listener, so a cleared card would not be
-                        // republished until the next GAIA battery packet.
+                        // Keep this persistent headset card alive across manual swipes:
+                        // the delete broadcast has no listener, so a cleared card would
+                        // never be republished until the next GAIA battery packet.
                         .setOngoing(true)
                         .setContentIntent(pendingIntent)
                         .setDeleteIntent(deleteIntent(context, bluetoothDevice))
                         .setColor(context.getColor(system_notification_accent_color))
-                        .addAction(disconnectAction)
-                        .apply { focusExtras?.let { addExtras(it) } }
+                        .apply { extras?.let { addExtras(it) } }
                         .setVisibility(Notification.VISIBILITY_PUBLIC)
-                        .build(),
-                    // Focus data is only honoured for the current user: UserHandle.ALL
-                    // resolves to appUid=-1 in SystemUI and the island payload is
-                    // dropped, leaving a plain notification icon behind.
+                        .build()
+
+                // ISLAND.md: focus notifications MUST be posted for the current user.
+                // UserHandle.ALL resolves to appUid=-1 in SystemUI and the island data
+                // is discarded, leaving only a plain notification icon.
+                notificationManager.notifyAsUser(
+                    "BTHeadset$address", 10003, buildNotification(focusExtras),
                     android.os.Process.myUserHandle()
                 )
+
+                // The floating island is 10086 (see the focusAction branch below):
+                // one shot on connect, cancelled after 5 seconds. 10003 stays as the
+                // persistent card + AOD carrier and never floats.
             } catch (e: Exception) {
                 Log.e("HyperDrop", "Failed to create Pod Notification", e)
             }
@@ -291,9 +297,20 @@ object MiBluetoothToastHook : HookContext() {
                     "cythen.hyperdrop.action.sendstrongtoast" -> {
                         val batteryParams = p1.getParcelableExtra("batteryParams", BatteryParams::class.java)
                             ?: return
-                        val address = p1.getStringExtra("address").orEmpty()
-                        val shown = FocusIslandUtil.showBatteryIsland(receiverCtx, prefs, batteryParams, address)
-                        android.util.Log.d("HyperDrop-Island", "Focus request handled shown=$shown address=$address")
+                        // AOD + the persistent card stay on 10003, but the island is a
+                        // short-lived 10086 carrier again. On this ROM the card's
+                        // dismissIsland=true suppresses its own island float entirely,
+                        // while the card's param_island still prevents HyperOS from
+                        // adding a default permanent summary capsule. FocusIslandUtil
+                        // auto-cancels 10086 after 5s so the island is temporary and
+                        // AOD keeps riding the card.
+                        val islandShown = FocusIslandUtil.showBatteryIsland(
+                            receiverCtx,
+                            prefs,
+                            batteryParams,
+                            p1.getStringExtra("address").orEmpty(),
+                        )
+                        Log.i("HyperDrop-Island", "temporary island shown=$islandShown")
                     }
                     "com.android.bluetooth.headset.notification.cancle" -> {
                         val device = p1.getParcelableExtra(
