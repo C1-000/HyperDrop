@@ -19,6 +19,7 @@ import cythen.hyperdrop.config.DeviceImageCatalog
 import cythen.hyperdrop.config.PodImagePrefs
 import cythen.hyperdrop.device.DeviceModels
 import cythen.hyperdrop.hook.Log
+import cythen.hyperdrop.utils.SystemApisUtils.notifyAsUser
 import cythen.hyperdrop.utils.miuiStrongToast.data.BatteryParams
 
 /**
@@ -36,7 +37,7 @@ object FocusIslandUtil {
     private const val CHANNEL_ID = "hyperdrop_focus_island_v2"
     private const val CHANNEL_NAME = "HyperDrop Focus Island"
     private const val NOTIFICATION_ID = 10086
-    private const val DISMISS_DELAY_MS = 4_000L
+    private const val DISMISS_DELAY_MS = 5_000L
 
     @Volatile
     private var lastShownAt = 0L
@@ -164,7 +165,9 @@ object FocusIslandUtil {
                 .addExtras(extras)
                 .build()
 
-            nm.notify(NOTIFICATION_ID, notification)
+            // The island payload is dropped for a non-current user (appUid=-1), so
+            // publish explicitly for this user instead of the plain notify() default.
+            nm.notifyAsUser(null, NOTIFICATION_ID, notification, android.os.Process.myUserHandle())
             lastShownAt = now
             Handler(Looper.getMainLooper()).postDelayed({
                 runCatching { nm.cancel(NOTIFICATION_ID) }

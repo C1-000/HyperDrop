@@ -16,8 +16,6 @@ import android.graphics.drawable.Icon
 import android.os.Bundle
 import com.xzakota.hyper.notification.focus.FocusNotification
 import cythen.hyperdrop.utils.FocusIslandUtil
-import cythen.hyperdrop.utils.SystemApisUtils
-import cythen.hyperdrop.utils.SystemApisUtils.cancelAsUser
 import cythen.hyperdrop.utils.SystemApisUtils.notifyAsUser
 import cythen.hyperdrop.utils.PodImageLoader
 import cythen.hyperdrop.config.ConfigManager
@@ -140,11 +138,26 @@ object MiBluetoothToastHook : HookContext() {
                     },
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
+                // AOD text must be part of the template from build time, not injected
+                // into the serialized JSON afterwards (that round-trip is fragile).
+                val aodParts = mutableListOf<String>()
+                if (batteryParams.left?.isConnected == true && (batteryParams.left?.battery ?: 0) > 0)
+                    aodParts.add("L ${batteryParams.left!!.battery}%")
+                if (batteryParams.right?.isConnected == true && (batteryParams.right?.battery ?: 0) > 0)
+                    aodParts.add("R ${batteryParams.right!!.battery}%")
+                val aodText = aodParts.joinToString(" | ")
                 val focusExtras = FocusNotification.buildV3 {
                     val logo = createPicture("key_headset", headsetIcon)
-                    enableFloat = true
+                    // 10003 is only the persistent card + AOD carrier. Its island block
+                    // exists so HyperOS does not add a default permanent capsule, but
+                    // dismissIsland keeps it from floating. The floating island is the
+                    // separate 10086 carrier (left/right ear art + battery), shown once
+                    // on connect and cancelled after a few seconds.
+                    enableFloat = false
                     ticker = alias ?: ""
                     updatable = true
+                    // AOD text lives on the template base so it survives the focus session.
+                    if (aodText.isNotBlank()) aodTitle = aodText
 //                    tickerPic = logo
 
                     iconTextInfo {
@@ -158,6 +171,10 @@ object MiBluetoothToastHook : HookContext() {
 
                     island {
                         islandProperty = 1
+                        // bigIslandArea only: smallIslandArea is the summary-state slot;
+                        // leaving it out gives the summary state no content to dwell on.
+                        dismissIsland = true
+                        islandTimeout = 5
                         bigIslandArea {
                             imageTextInfoLeft {
                                 type = 1
@@ -165,12 +182,15 @@ object MiBluetoothToastHook : HookContext() {
                                     type = 1
                                     pic = logo
                                 }
+                                textInfo {
+                                    title = alias ?: ""
+                                }
                             }
                             imageTextInfoRight {
                                 type = 2
                                 textInfo {
-                                    title = alias ?: ""
-                                    content = contentText
+                                    // The island right column only renders title, not content.
+                                    title = contentText
                                 }
                             }
                         }
@@ -205,23 +225,7 @@ object MiBluetoothToastHook : HookContext() {
                         }
                     }
                 }
-                // AOD 息屏显示：左右耳电量拼合后注入 aodTitle
-                if (focusExtras != null) {
-                    val aodParts = mutableListOf<String>()
-                    if (batteryParams.left?.isConnected == true)
-                        aodParts.add("L ${batteryParams.left!!.battery}%")
-                    if (batteryParams.right?.isConnected == true)
-                        aodParts.add("R ${batteryParams.right!!.battery}%")
-                    val aodTitle = aodParts.joinToString(" | ")
-                    try {
-                        val json = org.json.JSONObject(focusExtras.getString("miui.focus.param") ?: "{}")
-                        val pv2 = json.optJSONObject("param_v2") ?: org.json.JSONObject()
-                        pv2.put("aodTitle", aodTitle)
-                        pv2.put("aodPic", "key_headset")
-                        json.put("param_v2", pv2)
-                        focusExtras.putString("miui.focus.param", json.toString())
-                    } catch (_: Exception) {}
-                }
+                Log.i("HyperDrop", "focus param: ${focusExtras?.getString("miui.focus.param")}")
                 notificationManager.notifyAsUser(
                     "BTHeadset$address",
                     10003,
@@ -229,9 +233,13 @@ object MiBluetoothToastHook : HookContext() {
                         .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                         .setWhen(0L)
                         .setTicker(alias)
-                        .setDefaults(-1)
+                        .setOnlyAlertOnce(true)
                         .setContentTitle(alias)
                         .setContentText(contentText)
+                        // Keep the persistent card across manual swipes: the delete
+                        // broadcast has no listener, so a cleared card would not be
+                        // republished until the next GAIA battery packet.
+                        .setOngoing(true)
                         .setContentIntent(pendingIntent)
                         .setDeleteIntent(deleteIntent(context, bluetoothDevice))
                         .setColor(context.getColor(system_notification_accent_color))
@@ -239,7 +247,10 @@ object MiBluetoothToastHook : HookContext() {
                         .apply { focusExtras?.let { addExtras(it) } }
                         .setVisibility(Notification.VISIBILITY_PUBLIC)
                         .build(),
-                    SystemApisUtils.getUserAllUserHandle()
+                    // Focus data is only honoured for the current user: UserHandle.ALL
+                    // resolves to appUid=-1 in SystemUI and the island payload is
+                    // dropped, leaving a plain notification icon behind.
+                    android.os.Process.myUserHandle()
                 )
             } catch (e: Exception) {
                 Log.e("HyperDrop", "Failed to create Pod Notification", e)
@@ -254,10 +265,7 @@ object MiBluetoothToastHook : HookContext() {
                 restoreRunnables.remove(address)?.let { restoreHandler.removeCallbacks(it) }
                 if (address.isNotEmpty()) {
                     val notificationManager = context.getSystemService("notification") as NotificationManager
-                    notificationManager.cancelAsUser(
-                        "BTHeadset$address", 10003,
-                        SystemApisUtils.getUserAllUserHandle()
-                    )
+                    notificationManager.cancel("BTHeadset$address", 10003)
                 }
             } catch (e: Exception) {
                 Log.e("HyperDrop", "Failed to cancel Pod Notification!", e)
