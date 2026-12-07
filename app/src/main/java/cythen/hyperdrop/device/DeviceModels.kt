@@ -200,6 +200,30 @@ object DeviceModels {
         controlProfile = ControlProfile.PUDDING,
     )
 
+    /** MOONDROP Xiangxiang (想想) — shares PUDDING's verified archives verbatim. */
+    val xiangxiang = DeviceProfileSpec(
+        id = "moondrop_xiangxiang",
+        displayName = "MOONDROP XIANGXIANG",
+        aliases = listOf("xiangxiang", "想想", "moondropxiangxiang"),
+        verified = true,
+        imageKey = "moondrop_xiangxiang",
+        transports = listOf(PodTransport.RFCOMM_GAIA),
+        capabilityProfile = puddingCaps,
+        controlProfile = ControlProfile.PUDDING,
+    )
+
+    /** Endless Summer (无尽夏日) — shares PUDDING's verified archives verbatim. */
+    val endlessSummer = DeviceProfileSpec(
+        id = "endless_summer",
+        displayName = "ENDLESS SUMMER",
+        aliases = listOf("endlesssummer", "endless summer", "无尽夏日"),
+        verified = true,
+        imageKey = "endless_summer",
+        transports = listOf(PodTransport.RFCOMM_GAIA),
+        capabilityProfile = puddingCaps,
+        controlProfile = ControlProfile.PUDDING,
+    )
+
     // ---- Inferred model factory ----------------------------------------------------
 
     private fun inferred(
@@ -337,6 +361,8 @@ object DeviceModels {
     val models: List<DeviceProfile> = listOf(
         pudding,
         mirage,
+        xiangxiang,
+        endlessSummer,
         // One-piece / headband / neckband models: only main art is bundled → single battery.
         inferred("bianca_stigmata", "BIANCA:STIGMATA", listOf("biancastigmata", "bianca", "stigmata"), "bianca_stigmata", batteryForm = BatteryForm.SINGLE_DEVICE),
         inferred("h_i_d_e_404_klukai", "H.I.D.E.404_Klukai", listOf("404klukai", "klukai"), "h_i_d_e_404_klukai"),
@@ -396,6 +422,8 @@ object DeviceModels {
         pillProfile("pill_yamada_ryo", "Pill Yamada Ryo", listOf("pillyamadaryo", "yamada", "ryo"), "pill_yamada_ryo"),
         inferred("punishing_gray_raven", "PUNISHING:GRAY RAVEN", listOf("punishinggrayraven", "punishing", "raven"), "punishing_gray_raven"),
         robin,
+        // Singer Headphone: only box art bundled; protocol-inferred generic GAIA profile.
+        inferred("singer_headphone", "SINGER HEADPHONE", listOf("singerheadphone", "singer"), "singer_headphone", batteryForm = BatteryForm.SINGLE_DEVICE),
         inferred("space_force", "Space Force", listOf("spaceforce", "space", "force"), "space_force"),
         // MoonEar real-device verified: AudioCuration 4-gang [1,2,4,3]/[0,1,2,3] (default),
         // reversed gain, no spatial/LED (2026-09-01 two-way measured data in MoonEar).

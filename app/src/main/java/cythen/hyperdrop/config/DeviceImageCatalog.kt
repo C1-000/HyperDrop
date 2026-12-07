@@ -19,6 +19,11 @@ object DeviceImageCatalog {
     /** Resolve the built-in set for a device imageKey (asset slug). */
     fun resolve(imageKey: String?): DeviceImageSet = when (imageKey) {
         "bianca_stigmata" -> onePiece(R.drawable.dev_bianca_stigmata_box)
+        "endless_summer" -> trio(
+            R.drawable.dev_endless_summer_box,
+            R.drawable.dev_endless_summer_left,
+            R.drawable.dev_endless_summer_right,
+        )
         "h_i_d_e_404_klukai" -> trio(
             R.drawable.dev_h_i_d_e_404_klukai_box,
             R.drawable.dev_h_i_d_e_404_klukai_left,
@@ -153,6 +158,11 @@ object DeviceImageCatalog {
             R.drawable.dev_moondrop_x_yasuno_kiyono_left,
             R.drawable.dev_moondrop_x_yasuno_kiyono_right,
         )
+        "moondrop_xiangxiang" -> trio(
+            R.drawable.dev_moondrop_xiangxiang_box,
+            R.drawable.dev_moondrop_xiangxiang_left,
+            R.drawable.dev_moondrop_xiangxiang_right,
+        )
         "nicole_reeyn" -> onePiece(R.drawable.dev_nicole_reeyn_box)
         "pandaer_open_air_pill" -> trio(
             R.drawable.dev_pandaer_open_air_pill_box,
@@ -209,6 +219,7 @@ object DeviceImageCatalog {
             R.drawable.dev_space_travel_2_ultra_left,
             R.drawable.dev_space_travel_2_ultra_right,
         )
+        "singer_headphone" -> onePiece(R.drawable.dev_singer_headphone_box)
         "susanoo_tws" -> trio(
             R.drawable.dev_susanoo_tws_box,
             R.drawable.dev_susanoo_tws_left,

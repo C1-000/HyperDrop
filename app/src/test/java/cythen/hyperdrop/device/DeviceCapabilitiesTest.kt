@@ -87,16 +87,23 @@ class DeviceCapabilitiesTest {
         assertEquals("mirage", DeviceModels.match("海市蜃楼")?.id)
         assertTrue(DeviceModels.match("MOONDROP PUDDING")!!.verified)
         assertTrue(DeviceModels.match("MOONDROP MIRAGE")!!.verified)
+        assertEquals("moondrop_xiangxiang", DeviceModels.match("MOONDROP XIANGXIANG")?.id)
+        assertTrue(DeviceModels.match("MOONDROP XIANGXIANG")!!.verified)
+        assertEquals("endless_summer", DeviceModels.match("ENDLESS SUMMER")?.id)
+        assertTrue(DeviceModels.match("ENDLESS SUMMER")!!.verified)
+        assertEquals("singer_headphone", DeviceModels.match("SINGER HEADPHONE")?.id)
+        assertFalse(DeviceModels.match("SINGER HEADPHONE")!!.verified)
         assertFalse(DeviceModels.match("MOONDROP EDGE")!!.verified)
         // Unmatched MOONDROP name falls back to the conservative inferred profile.
         assertEquals("fallback", DeviceModels.match("MOONDROP something new")?.id)
         // Non-MOONDROP name is not a supported device.
         assertNull(DeviceModels.match("Some random headphones"))
-        // 18 verified = 6 MoonEar + MIRAGE + 7 Pill family + ZZZ-ANGELS-OWS + Robin
-        // + Ultrasonic + Space Travel 2 Ultra (real-device logs 2026-12-03).
-        assertEquals(18, DeviceModels.models.count { it.verified })
+        // 20 verified = 6 MoonEar + MIRAGE + 7 Pill family + ZZZ-ANGELS-OWS + Robin
+        // + Ultrasonic + Space Travel 2 Ultra + Xiangxiang + Endless Summer (PUDDING archives).
+        assertEquals(20, DeviceModels.models.count { it.verified })
         listOf("golden_ages", "golden_ages_2", "space_travel_2", "space_travel_2_ultra",
             "moondrop_u_c_t_s", "me_163_komet_moca", "pudding", "mirage",
+            "moondrop_xiangxiang", "endless_summer",
             "pills", "laplace_oba", "pandaer_open_air_pill",
             "pill_gotoh_hitori", "pill_ijichi_nijika", "pill_kita_ikuyo",
             "pill_yamada_ryo", "zzz_angels_ows", "robins", "moondrop_ultrasonic").forEach { id ->
@@ -226,9 +233,9 @@ class DeviceCapabilitiesTest {
     }
 
     @Test
-    fun `model catalogue has 45 unique image keys with eighteen verified`() {
-        assertEquals(45, DeviceModels.models.size)
-        assertEquals(18, DeviceModels.models.count { it.verified })
+    fun `model catalogue has 48 unique image keys with twenty verified`() {
+        assertEquals(48, DeviceModels.models.size)
+        assertEquals(20, DeviceModels.models.count { it.verified })
         val keys = DeviceModels.models.map { it.imageKey }
         assertEquals("imageKey must be unique", keys.size, keys.toSet().size)
         // Every imageKey except the deliberate fallback resolves to a bundled set.
