@@ -7,6 +7,8 @@ import cythen.hyperdrop.device.DeviceRegistry
 import cythen.hyperdrop.device.PuddingProfile
 import cythen.hyperdrop.device.StandardBluetoothProfile
 import cythen.hyperdrop.device.protocol.AncPathKind
+import cythen.hyperdrop.device.protocol.GaiaCommandTable
+import cythen.hyperdrop.device.protocol.GaiaReport
 import cythen.hyperdrop.pods.NoiseControlMode
 import cythen.hyperdrop.pods.isNoiseCancellation
 import org.junit.Assert.assertEquals
@@ -231,6 +233,57 @@ class DeviceCapabilitiesTest {
         assertEquals(4, puddingControl.ancSetMap[4])  // ADAPTIVE -> wire 4
         assertEquals(3, puddingControl.ancSetMap[5])  // WIND_REDUCTION -> wire 3
     }
+
+    @Test
+    fun `edge2 anc wire values match the real unit probe`() {
+        // Upstream fork p90rushb666/HyperDrop, real unit 2026-12-03: SET/GET share one
+        // value space — 0=off, 1=basic NC, 2=transparency, 3=wind, 4=adaptive. SET is
+        // answered silently, so the follow-up GET is the only confirmation.
+        val table: GaiaCommandTable = DeviceModels.edge2.commandTable
+        assertEquals("00 1D 10 04 00", table.setNoiseMode(1)!!.joinToString(" ") { "%02X".format(it) })
+        assertEquals("00 1D 10 04 01", table.setNoiseMode(2)!!.joinToString(" ") { "%02X".format(it) })
+        assertEquals("00 1D 10 04 02", table.setNoiseMode(3)!!.joinToString(" ") { "%02X".format(it) })
+        assertEquals("00 1D 10 04 04", table.setNoiseMode(4)!!.joinToString(" ") { "%02X".format(it) }) // 自适应 = wire 4
+        assertEquals("00 1D 10 04 03", table.setNoiseMode(5)!!.joinToString(" ") { "%02X".format(it) }) // 抗风噪 = wire 3
+        // GET returns the SET wire value itself (0..4), NOT a sequential index — a
+        // sequential map would swap 自适应/抗风噪 on the receive path.
+        assertEquals(1, ancUi(table, byteArrayOf(0, 0x1D, 0x11, 0x03, 0x00)))
+        assertEquals(2, ancUi(table, byteArrayOf(0, 0x1D, 0x11, 0x03, 0x01)))
+        assertEquals(3, ancUi(table, byteArrayOf(0, 0x1D, 0x11, 0x03, 0x02)))
+        assertEquals(5, ancUi(table, byteArrayOf(0, 0x1D, 0x11, 0x03, 0x03))) // wire 3 = 抗风噪 (ui 5)
+        assertEquals(4, ancUi(table, byteArrayOf(0, 0x1D, 0x11, 0x03, 0x04))) // wire 4 = 自适应 (ui 4)
+        // Value 5 and beyond are outside the verified space: drop, never mis-show.
+        assertTrue(table.parse(byteArrayOf(0, 0x1D, 0x11, 0x03, 0x05)) is GaiaReport.Unknown)
+    }
+
+    @Test
+    fun `edge2 gain map is reversed on the real unit`() {
+        // Upstream fork: UI 低/中/高 maps to wire 2/1/0 (identity swapped 低 and 高).
+        val control = DeviceModels.edge2.controlProfile
+        assertEquals(listOf(2, 1, 0), control.gainMap.toList())
+        val table: GaiaCommandTable = DeviceModels.edge2.commandTable
+        assertEquals("00 1D 1E 02 02", table.setGainLevel(0)!!.joinToString(" ") { "%02X".format(it) })
+        assertEquals("00 1D 1E 02 01", table.setGainLevel(1)!!.joinToString(" ") { "%02X".format(it) })
+        assertEquals("00 1D 1E 02 00", table.setGainLevel(2)!!.joinToString(" ") { "%02X".format(it) })
+    }
+
+    @Test
+    fun `edge2 strength tab lists the three official NC flavours`() {
+        val caps = DeviceRegistry.detectDeviceCapabilities("MOONDROP EDGE 2")
+        assertEquals(3, caps.ancModes.size)
+        assertEquals(NoiseControlMode.NOISE_CANCELLATION, caps.ancModes[0].mode)
+        assertEquals(NoiseControlMode.ADAPTIVE, caps.ancModes[1].mode)
+        assertEquals(NoiseControlMode.NOISE_CANCELLATION_SMART, caps.ancModes[2].mode)
+        // EDGE 2's basic-NC tab uses the dedicated "Basic" label (upstream de640b5e),
+        // not the generic "NC" label shared by other inferred models.
+        assertEquals(cythen.hyperdrop.R.string.pudding_anc_basic, caps.ancModes[0].labelRes)
+        assertTrue(caps.ancModes.all { it.mode.isNoiseCancellation() })
+        assertTrue(caps.gainSupported)
+        assertEquals(BatteryForm.SINGLE_DEVICE, caps.batteryForm)
+    }
+
+    private fun ancUi(table: GaiaCommandTable, payload: ByteArray): Int =
+        (table.parse(payload) as GaiaReport.AncMode).uiStatus
 
     @Test
     fun `model catalogue has 48 unique image keys with twenty verified`() {

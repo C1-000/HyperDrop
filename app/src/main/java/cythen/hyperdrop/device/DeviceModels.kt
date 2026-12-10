@@ -78,8 +78,17 @@ object DeviceModels {
         return setMap to getMap
     }
 
-    private fun ancOptions(modes: List<NoiseControlMode>) =
-        modes.map { AncModeOption(it, labelFor(it)) }
+    private fun ancOptions(
+        modes: List<NoiseControlMode>,
+        basicLabelRes: Int? = null,
+    ) = modes.map { mode ->
+        val label = if (mode == NoiseControlMode.NOISE_CANCELLATION && basicLabelRes != null) {
+            basicLabelRes
+        } else {
+            labelFor(mode)
+        }
+        AncModeOption(mode, label)
+    }
 
     private val ac3Pairs = listOf(
         NoiseControlMode.OFF to 1,
@@ -95,6 +104,20 @@ object DeviceModels {
 
     private val gainIdentity = intArrayOf(0, 1, 2)
     private val gainReversed = intArrayOf(2, 1, 0)
+
+    /**
+     * MOONDROP EDGE 2 wire values (verified on the real unit 2026-12-03, upstream fork
+     * p90rushb666/HyperDrop): SET and GET share one value space — 0=off, 1=basic NC,
+     * 2=transparency, 3=wind reduction, 4=adaptive NC. Edge 2's GET_CURRENT_MODE returns
+     * the SET wire value itself, never a 0-based index, so its getMap must NOT be sequential.
+     */
+    private val edgeAncPairs = listOf(
+        NoiseControlMode.OFF to 0,
+        NoiseControlMode.NOISE_CANCELLATION to 1,
+        NoiseControlMode.TRANSPARENCY to 2,
+        NoiseControlMode.ADAPTIVE to 4,
+        NoiseControlMode.NOISE_CANCELLATION_SMART to 3,
+    )
     // Gain labels are localised by the UI from string resources; do not bake English here.
     private val gainLabels = emptyList<String>()
 
@@ -129,7 +152,7 @@ object DeviceModels {
         lc3: Boolean = false,
     ): CapabilityProfile {
         val sig = listOf(
-            modes.joinToString(",") { it.mode.name }, spatial, headTracking, gain, led,
+            modes.joinToString(",") { "${it.mode.name}/${it.labelRes}" }, spatial, headTracking, gain, led,
             promptTone, lhdc, lc3, ldac, dualConnection, batteryForm.name,
         ).joinToString("|")
         return capCache.getOrPut(sig) {
@@ -247,8 +270,17 @@ object DeviceModels {
         ldac: Boolean = false,
         lc3: Boolean = false,
         verified: Boolean = false,
+        /**
+         * True when GET_CURRENT_MODE reports a 0-based list index instead of the SET wire
+         * value. Defaults to the existing behaviour for every model; EDGE 2 passes false
+         * because its GET returns the wire value itself (0..4), so a sequential map would
+         * swap 自适应/抗风噪 on the receive path.
+         */
+        getSequential: Boolean = path == AncPathKind.AUDIO_CURATION,
+        /** Dedicated label for the basic-NC strength tab; null keeps the shared generic label. */
+        basicLabelRes: Int? = null,
     ): DeviceProfileSpec {
-        val (setMap, getMap) = ancMaps(pairs, getSequential = path == AncPathKind.AUDIO_CURATION)
+        val (setMap, getMap) = ancMaps(pairs, getSequential = getSequential)
         val control = genericControl(path, setMap, getMap, gain ?: gainIdentity)
         // ancModes drives the geometry-only "ANC strength" tab. It must list ONLY the
         // noise-cancellation flavours (like PUDDING's basic/adaptive/wind), never OFF or
@@ -256,7 +288,7 @@ object DeviceModels {
         // `pairs` (including OFF/TRANSPARENCY) still feed the wire setMap/getMap above.
         val ancFlavours = pairs.map { it.first }.filter { it.isNoiseCancellation() }
         val caps = inferredCapability(
-            modes = ancOptions(ancFlavours),
+            modes = ancOptions(ancFlavours, basicLabelRes = basicLabelRes),
             spatial = spatial,
             headTracking = headTracking,
             gain = gain != null,
@@ -356,7 +388,18 @@ object DeviceModels {
         controlProfile = ControlProfile.ROBIN,
     )
 
-    // ---- Model catalogue (45: 2 verified + 43 inferred) ---------------------------
+    // ---- Model catalogue ------------------------------------------------------------
+
+    /**
+     * MOONDROP EDGE 2 — real-unit verified wire map (2026-12-03, upstream fork
+     * p90rushb666/HyperDrop): five-state ANC, reversed gain, GET_CURRENT_MODE returns the
+     * SET wire value itself. Everything else stays closed until a runtime report opens it.
+     */
+    val edge2: DeviceProfileSpec = inferred(
+        "edge2", "MOONDROP EDGE 2", listOf("edge2", "edgeii"), "moondrop_edge_2",
+        pairs = edgeAncPairs, gain = gainReversed, batteryForm = BatteryForm.SINGLE_DEVICE,
+        getSequential = false, basicLabelRes = R.string.pudding_anc_basic,
+    )
 
     val models: List<DeviceProfile> = listOf(
         pudding,
@@ -373,7 +416,7 @@ object DeviceModels {
         inferred("alice", "MOONDROP Alice", listOf("alice"), "moondrop_alice"),
         inferred("moondrop_dots", "MOONDROP Dots", listOf("MOONDROP Dots"), "moondrop_dots"),
         inferred("edge", "MOONDROP EDGE", listOf("edge"), "moondrop_edge", pairs = ac3Pairs, gain = gainIdentity, batteryForm = BatteryForm.SINGLE_DEVICE),
-        inferred("edge2", "MOONDROP EDGE 2", listOf("edge2", "edgeii"), "moondrop_edge_2", pairs = ac3Pairs, gain = gainIdentity, batteryForm = BatteryForm.SINGLE_DEVICE),
+        edge2,
         inferred("moondrop_evo_2", "Moondrop EVO 2", listOf("Moondrop EVO 2"), "moondrop_evo_2"),
         // MoonEar real-device verified: AudioCuration 4-gang [1,2,4,3]/[0,1,2,3] including
         // a wind-noise level (ac4Pairs), reversed gain, no LED. Both 梦回 (Golden Ages)
