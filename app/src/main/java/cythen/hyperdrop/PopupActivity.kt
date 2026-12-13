@@ -71,6 +71,11 @@ class PopupActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // The connection card lives on the lock screen; its popup must be visible and
+        // interactive there instead of queued behind keyguard dismissal.
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+
         // Keep the connection popup intact. Its "更多" opens HyperDrop's own earphones page.
         val prefs = getSharedPreferences(ConfigManager.PREFS_NAME, Context.MODE_PRIVATE)
         setContent {
