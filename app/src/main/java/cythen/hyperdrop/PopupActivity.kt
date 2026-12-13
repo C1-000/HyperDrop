@@ -1,5 +1,6 @@
 package cythen.hyperdrop
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -58,6 +59,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 class PopupActivity : ComponentActivity() {
+    // The popup is allowed over the keyguard. Close it as soon as the display turns off
+    // instead of leaving a live control dialog sitting on the lock screen.
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            finish()
+        }
+    }
+
     override fun attachBaseContext(newBase: Context) {
         AppLocale.rememberDeviceLocale(newBase)
         AppLocale.apply(
@@ -73,6 +82,8 @@ class PopupActivity : ComponentActivity() {
 
         // The connection card lives on the lock screen; its popup must be visible and
         // interactive there instead of queued behind keyguard dismissal.
+        // Manifest attributes (showWhenLocked/turnScreenOn) do the same for the cold-start
+        // path; these calls keep an already-running popup above the keyguard too.
         setShowWhenLocked(true)
         setTurnScreenOn(true)
 
@@ -87,14 +98,27 @@ class PopupActivity : ComponentActivity() {
             AppTheme(colorSchemeMode = colorSchemeMode, accentMode = prefs.getInt("accent_mode", 0)) {
                 PopupContent(
                     initialDeviceName = intent.getStringExtra("device_name").orEmpty(),
-                    onMore = {
-                        openModuleDevicePage()
-                        finish()
-                    },
+                    onMore = { openModuleDevicePage() },
                     onDone = { finish() }
                 )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        runCatching {
+            registerReceiver(
+                screenOffReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                Context.RECEIVER_NOT_EXPORTED,
+            )
+        }
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(screenOffReceiver) }
+        super.onStop()
     }
 
     private fun openModuleDevicePage() {
@@ -102,7 +126,23 @@ class PopupActivity : ComponentActivity() {
             putExtra("open_detail", true)
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        startActivity(target)
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (keyguard?.isKeyguardLocked == true) {
+            // Locked: show the real unlock prompt, then enter the earphones page only after
+            // the user actually unlocks. Cancelling the prompt leaves the popup untouched.
+            keyguard.requestDismissKeyguard(
+                this,
+                object : KeyguardManager.KeyguardDismissCallback() {
+                    override fun onDismissSucceeded() {
+                        startActivity(target)
+                        finish()
+                    }
+                },
+            )
+        } else {
+            startActivity(target)
+            finish()
+        }
     }
 }
 
